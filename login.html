@@ -1,0 +1,1070 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#090d16">
+
+<title>Login | mentor_forexbot</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<style>
+:root {
+  --bg: #090d16;
+  --panel: #111827;
+  --gold: #d9ad52;
+  --gold2: #f0ca78;
+  --text: #f5f6fa;
+  --muted: #8994a8;
+  --green: #20c77a;
+  --red: #f05b65;
+  --border: rgba(255,255,255,.09);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 15% 15%, rgba(217,173,82,.09), transparent 40%),
+    radial-gradient(ellipse at 90% 90%, rgba(32,199,122,.05), transparent 35%),
+    var(--bg);
+  color: var(--text);
+  font-family: 'DM Sans', sans-serif;
+}
+
+button, input {
+  font: inherit;
+}
+
+.container {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+/* LEFT SECTION */
+
+.visual-section {
+  padding: 45px 7%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-right: 1px solid var(--border);
+  position: relative;
+  overflow: hidden;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-icon {
+  width: 45px;
+  height: 45px;
+  background: linear-gradient(135deg,#f2d38a,#b88932);
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  color: #111;
+  font-size: 23px;
+  font-weight: 800;
+}
+
+.brand-name {
+  font-family: 'Outfit',sans-serif;
+  font-size: 21px;
+  font-weight: 800;
+}
+
+.brand-name span {
+  color: var(--gold);
+}
+
+.visual-content {
+  max-width: 510px;
+  margin: 70px auto;
+}
+
+.eyebrow {
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  margin-bottom: 22px;
+}
+
+.visual-content h1 {
+  font-family: 'Outfit',sans-serif;
+  font-size: clamp(35px,4.5vw,59px);
+  line-height: 1.13;
+  margin-bottom: 20px;
+}
+
+.visual-content h1 span {
+  color: var(--gold);
+}
+
+.visual-content p {
+  color: var(--muted);
+  line-height: 1.8;
+  font-size: 14px;
+  max-width: 430px;
+}
+
+/* MARKET CARD */
+
+.chart-card {
+  background: rgba(17,24,39,.75);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  margin-top: 40px;
+  max-width: 450px;
+}
+
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.chart-header small {
+  color: var(--muted);
+}
+
+.market-tag {
+  color: var(--green);
+  font-size: 11px;
+  background: rgba(32,199,122,.1);
+  padding: 7px 10px;
+  border-radius: 20px;
+}
+
+.chart-price {
+  font-size: 25px;
+  font-weight: 800;
+  font-family: 'Outfit',sans-serif;
+}
+
+.chart-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 5px;
+}
+
+.candles {
+  height: 105px;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  margin-top: 20px;
+  border-bottom: 1px solid var(--border);
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 25px,
+    rgba(255,255,255,.035) 26px
+  );
+}
+
+.candle {
+  width: 7px;
+  position: relative;
+  border-radius: 1px;
+}
+
+.candle::before {
+  content: "";
+  position: absolute;
+  width: 1px;
+  height: calc(100% + 13px);
+  left: 3px;
+  top: -6px;
+  background: currentColor;
+}
+
+.up {
+  background: var(--green);
+  color: var(--green);
+}
+
+.down {
+  background: var(--red);
+  color: var(--red);
+}
+
+.visual-footer {
+  color: #687387;
+  font-size: 11px;
+}
+
+/* RIGHT SECTION */
+
+.form-section {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 35px 7%;
+}
+
+.form-wrapper {
+  width: 100%;
+  max-width: 440px;
+}
+
+.mobile-brand {
+  display: none;
+}
+
+.form-heading {
+  margin-bottom: 32px;
+}
+
+.welcome {
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin-bottom: 12px;
+}
+
+.form-heading h2 {
+  font-family: 'Outfit',sans-serif;
+  font-size: 33px;
+  margin-bottom: 10px;
+}
+
+.form-heading p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* FORM */
+
+.field {
+  margin-bottom: 21px;
+}
+
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 9px;
+  color: #dce1eb;
+}
+
+.input-box {
+  position: relative;
+}
+
+.input-box input {
+  width: 100%;
+  height: 54px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  outline: none;
+  color: var(--text);
+  padding: 0 15px;
+  font-size: 13px;
+  transition: .2s;
+}
+
+.input-box input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(217,173,82,.08);
+}
+
+.input-box input::placeholder {
+  color: #667187;
+}
+
+.password-input {
+  padding-right: 70px !important;
+}
+
+.toggle-password {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--gold);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.form-options {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -7px;
+  margin-bottom: 25px;
+}
+
+.form-options a {
+  color: var(--gold2);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.submit-btn {
+  width: 100%;
+  height: 54px;
+  background: linear-gradient(135deg,#f0ca78,#c3953c);
+  border: none;
+  border-radius: 10px;
+  color: #17130b;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  transition: .25s;
+}
+
+.submit-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.submit-btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* MESSAGES */
+
+.message {
+  display: none;
+  padding: 13px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 18px;
+}
+
+.message.error {
+  display: block;
+  background: rgba(240,91,101,.1);
+  color: #ff9299;
+  border: 1px solid rgba(240,91,101,.2);
+}
+
+.message.success {
+  display: block;
+  background: rgba(32,199,122,.1);
+  color: #64e5a7;
+  border: 1px solid rgba(32,199,122,.2);
+}
+
+.login-link {
+  text-align: center;
+  margin-top: 28px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.login-link a {
+  color: var(--gold2);
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.security-note {
+  text-align: center;
+  margin-top: 45px;
+  font-size: 10px;
+  color: #687387;
+  line-height: 1.8;
+}
+
+/* FORGOT PASSWORD MODAL */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.75);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 100;
+  backdrop-filter: blur(7px);
+}
+
+.modal.active {
+  display: flex;
+}
+
+.modal-content {
+  width: 100%;
+  max-width: 390px;
+  background: #111827;
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  padding: 27px;
+}
+
+.modal-content h3 {
+  font-family: 'Outfit',sans-serif;
+  font-size: 22px;
+  margin-bottom: 10px;
+}
+
+.modal-content p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  margin-bottom: 20px;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.modal-actions button {
+  flex: 1;
+  height: 46px;
+  border-radius: 9px;
+  border: none;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.cancel-btn {
+  background: #202b3d;
+  color: white;
+}
+
+.reset-btn {
+  background: linear-gradient(135deg,#f0ca78,#c3953c);
+  color: #17130b;
+}
+
+@media(max-width:850px) {
+  .container {
+    grid-template-columns: 1fr;
+  }
+
+  .visual-section {
+    display: none;
+  }
+
+  .form-section {
+    padding: 30px 22px;
+    min-height: 100vh;
+  }
+
+  .mobile-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 55px;
+  }
+
+  .mobile-brand .brand-icon {
+    width: 39px;
+    height: 39px;
+  }
+
+  .mobile-brand .brand-name {
+    font-size: 19px;
+  }
+
+  .form-heading h2 {
+    font-size: 29px;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <!-- LEFT VISUAL SECTION -->
+
+  <section class="visual-section">
+
+    <div class="brand">
+      <div class="brand-icon">M</div>
+      <div class="brand-name">mentor_<span>forexbot</span></div>
+    </div>
+
+    <div class="visual-content">
+
+      <div class="eyebrow">GOLD MARKET INTELLIGENCE</div>
+
+      <h1>
+        Welcome<br>
+        <span>Back.</span>
+      </h1>
+
+      <p>
+        Access your Gold market intelligence dashboard.
+        Analyse market conditions, review trading signals
+        and monitor your trading activities.
+      </p>
+
+      <div class="chart-card">
+
+        <div class="chart-header">
+          <div>
+            <small>MARKET INSTRUMENT</small>
+            <div style="font-weight:700;margin-top:5px;">XAUUSDm</div>
+          </div>
+
+          <div class="market-tag">GOLD MARKET</div>
+        </div>
+
+        <div class="chart-price">XAUUSDm</div>
+        <div class="chart-note">Illustrative market preview</div>
+
+        <div class="candles">
+          <div class="candle up" style="height:35px"></div>
+          <div class="candle down" style="height:25px"></div>
+          <div class="candle up" style="height:45px"></div>
+          <div class="candle up" style="height:60px"></div>
+          <div class="candle down" style="height:35px"></div>
+          <div class="candle up" style="height:70px"></div>
+          <div class="candle down" style="height:42px"></div>
+          <div class="candle up" style="height:58px"></div>
+          <div class="candle up" style="height:78px"></div>
+          <div class="candle down" style="height:45px"></div>
+          <div class="candle up" style="height:65px"></div>
+          <div class="candle up" style="height:85px"></div>
+          <div class="candle down" style="height:53px"></div>
+          <div class="candle up" style="height:72px"></div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="visual-footer">
+      © 2026 mentor_forexbot. All rights reserved.
+    </div>
+
+  </section>
+
+
+  <!-- LOGIN FORM -->
+
+  <section class="form-section">
+
+    <div class="form-wrapper">
+
+      <div class="mobile-brand">
+        <div class="brand-icon">M</div>
+        <div class="brand-name">mentor_<span style="color:var(--gold)">forexbot</span></div>
+      </div>
+
+      <div class="form-heading">
+
+        <div class="welcome">ACCOUNT ACCESS</div>
+
+        <h2>Sign in</h2>
+
+        <p>
+          Enter your registered email and password
+          to access your trading intelligence platform.
+        </p>
+
+      </div>
+
+      <div id="messageBox" class="message"
+        role="alert" aria-live="polite"></div>
+
+      <form id="loginForm">
+
+        <div class="field">
+
+          <label for="email">Email Address</label>
+
+          <div class="input-box">
+
+            <input
+              type="email"
+              id="email"
+              placeholder="example@email.com"
+              autocomplete="email"
+              required
+            >
+
+          </div>
+
+        </div>
+
+
+        <div class="field">
+
+          <label for="password">Password</label>
+
+          <div class="input-box">
+
+            <input
+              type="password"
+              id="password"
+              class="password-input"
+              placeholder="Enter your password"
+              autocomplete="current-password"
+              required
+            >
+
+            <button
+              type="button"
+              class="toggle-password"
+              id="togglePassword"
+            >
+              SHOW
+            </button>
+
+          </div>
+
+        </div>
+
+
+        <div class="form-options">
+
+          <a href="#" id="forgotPassword">
+            Forgot password?
+          </a>
+
+        </div>
+
+
+        <button
+          type="submit"
+          class="submit-btn"
+          id="submitBtn"
+        >
+          SIGN IN TO YOUR ACCOUNT
+        </button>
+
+      </form>
+
+
+      <div class="login-link">
+
+        Don't have an account?
+        <a href="index.html">Create an account</a>
+
+      </div>
+
+
+      <div class="security-note">
+        SECURE ACCOUNT ACCESS<br>
+        Powered by Firebase Authentication
+      </div>
+
+    </div>
+
+  </section>
+
+</div>
+
+
+<!-- PASSWORD RESET MODAL -->
+
+<div class="modal" id="resetModal">
+
+  <div class="modal-content">
+
+    <h3>Reset your password</h3>
+
+    <p>
+      Enter your registered email address.
+      Firebase will send you a password reset link.
+    </p>
+
+    <div class="input-box">
+
+      <input
+        type="email"
+        id="resetEmail"
+        placeholder="Enter your email address"
+      >
+
+    </div>
+
+    <div id="resetMessage" class="message"
+      role="alert" aria-live="polite"></div>
+
+    <div class="modal-actions">
+
+      <button
+        type="button"
+        class="cancel-btn"
+        id="closeModal"
+      >
+        CANCEL
+      </button>
+
+      <button
+        type="button"
+        class="reset-btn"
+        id="sendReset"
+      >
+        SEND RESET LINK
+      </button>
+
+    </div>
+
+  </div>
+
+</div>
+
+
+<!-- FIREBASE AUTHENTICATION -->
+
+<script type="module">
+
+import { initializeApp }
+from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence
+}
+from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+
+
+/* FIREBASE CONFIGURATION */
+
+const firebaseConfig = {
+
+  apiKey: "AIzaSyCazbhHyUvByy3DNgAMQzcQeFWjpV5atEo",
+  authDomain: "forexbot-d5dd6.firebaseapp.com",
+  projectId: "forexbot-d5dd6",
+  storageBucket: "forexbot-d5dd6.firebasestorage.app",
+  messagingSenderId: "659911329216",
+  appId: "1:659911329216:web:e3cfc14e4762d8de357425"
+
+};
+
+
+/* INITIALIZE FIREBASE */
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+
+/* PAGE ELEMENTS */
+
+const loginForm = document.getElementById("loginForm");
+
+const emailInput = document.getElementById("email");
+
+const passwordInput = document.getElementById("password");
+
+const submitBtn = document.getElementById("submitBtn");
+
+const messageBox = document.getElementById("messageBox");
+
+const resetModal = document.getElementById("resetModal");
+
+const resetEmail = document.getElementById("resetEmail");
+
+const resetMessage = document.getElementById("resetMessage");
+
+const sendReset = document.getElementById("sendReset");
+
+
+/* MESSAGE HANDLING */
+
+function showMessage(element, message, type) {
+
+  element.textContent = message;
+  element.className = "message " + type;
+
+}
+
+function clearMessage(element) {
+
+  element.textContent = "";
+  element.className = "message";
+
+}
+
+
+/* FIREBASE ERROR HANDLING */
+
+function getFriendlyError(error) {
+
+  switch(error.code) {
+
+    case "auth/invalid-email":
+      return "Please enter a valid email address.";
+
+    case "auth/invalid-credential":
+      return "Incorrect email or password.";
+
+    case "auth/user-not-found":
+      return "No account was found with this email address.";
+
+    case "auth/wrong-password":
+      return "Incorrect password.";
+
+    case "auth/user-disabled":
+      return "This account has been disabled.";
+
+    case "auth/too-many-requests":
+      return "Too many login attempts. Please wait and try again.";
+
+    case "auth/network-request-failed":
+      return "Network error. Check your internet connection.";
+
+    case "auth/operation-not-allowed":
+      return "Email and password authentication is not enabled.";
+
+    default:
+      return error.message || "Something went wrong. Please try again.";
+
+  }
+
+}
+
+
+/* PASSWORD VISIBILITY */
+
+document.getElementById("togglePassword")
+.addEventListener("click", () => {
+
+  const button = document.getElementById("togglePassword");
+
+  if(passwordInput.type === "password") {
+
+    passwordInput.type = "text";
+    button.textContent = "HIDE";
+
+  } else {
+
+    passwordInput.type = "password";
+    button.textContent = "SHOW";
+
+  }
+
+});
+
+
+/* PERSISTENT LOGIN */
+
+try {
+
+  await setPersistence(auth, browserLocalPersistence);
+
+} catch(error) {
+
+  console.error("Persistence error:", error);
+
+}
+
+
+/* AUTHENTICATION STATE */
+
+onAuthStateChanged(auth, (user) => {
+
+  if(user) {
+
+    window.location.replace("dashboard.html");
+
+  }
+
+});
+
+
+/* LOGIN */
+
+loginForm.addEventListener("submit", async (event) => {
+
+  event.preventDefault();
+
+  clearMessage(messageBox);
+
+  const email = emailInput.value.trim().toLowerCase();
+
+  const password = passwordInput.value;
+
+  if(!email || !password) {
+
+    showMessage(
+      messageBox,
+      "Please enter your email and password.",
+      "error"
+    );
+
+    return;
+
+  }
+
+
+  submitBtn.disabled = true;
+
+  submitBtn.textContent = "SIGNING IN...";
+
+
+  try {
+
+    await signInWithEmailAndPassword(
+      auth,
+      email,
+      password
+    );
+
+    showMessage(
+      messageBox,
+      "Login successful! Opening your dashboard...",
+      "success"
+    );
+
+    window.location.replace("dashboard.html");
+
+
+  } catch(error) {
+
+    console.error("Login error:", error);
+
+    showMessage(
+      messageBox,
+      getFriendlyError(error),
+      "error"
+    );
+
+    submitBtn.disabled = false;
+
+    submitBtn.textContent = "SIGN IN TO YOUR ACCOUNT";
+
+  }
+
+});
+
+
+/* OPEN RESET MODAL */
+
+document.getElementById("forgotPassword")
+.addEventListener("click", (event) => {
+
+  event.preventDefault();
+
+  clearMessage(resetMessage);
+
+  resetEmail.value = emailInput.value.trim();
+
+  resetModal.classList.add("active");
+
+});
+
+
+/* CLOSE RESET MODAL */
+
+document.getElementById("closeModal")
+.addEventListener("click", () => {
+
+  resetModal.classList.remove("active");
+
+});
+
+
+/* CLOSE WHEN OUTSIDE IS CLICKED */
+
+resetModal.addEventListener("click", (event) => {
+
+  if(event.target === resetModal) {
+
+    resetModal.classList.remove("active");
+
+  }
+
+});
+
+
+/* PASSWORD RESET */
+
+sendReset.addEventListener("click", async () => {
+
+  clearMessage(resetMessage);
+
+  const email = resetEmail.value.trim().toLowerCase();
+
+  if(!email) {
+
+    showMessage(
+      resetMessage,
+      "Please enter your email address.",
+      "error"
+    );
+
+    return;
+
+  }
+
+  sendReset.disabled = true;
+
+  sendReset.textContent = "SENDING...";
+
+
+  try {
+
+    await sendPasswordResetEmail(auth, email);
+
+    showMessage(
+      resetMessage,
+      "If an account exists for this address, a password reset email has been sent. Check your inbox and spam folder.",
+      "success"
+    );
+
+    sendReset.textContent = "EMAIL SENT";
+
+    setTimeout(() => {
+
+      resetModal.classList.remove("active");
+
+      sendReset.disabled = false;
+
+      sendReset.textContent = "SEND RESET LINK";
+
+    }, 2500);
+
+
+  } catch(error) {
+
+    console.error("Password reset error:", error);
+
+    showMessage(
+      resetMessage,
+      getFriendlyError(error),
+      "error"
+    );
+
+    sendReset.disabled = false;
+
+    sendReset.textContent = "SEND RESET LINK";
+
+  }
+
+});
+
+</script>
+
+</body>
+</html>
