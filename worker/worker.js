@@ -6,37 +6,36 @@ const FIREBASE_JWKS =
 
 const SPOT_URL =
   "https://xaus.com/api/v1/spot?currency=USD&unit=oz&compact=1";
-
 const INTRADAY_URL = "https://xaus.com/api/v1/intraday";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
+const MAX_SAMPLE_AGE_SECONDS = 600;
 const SAMPLE_INTERVAL_SECONDS = 300;
 const MAX_INTRADAY_HOURS = 48;
-const MAX_SAMPLE_AGE_SECONDS = 600;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Cache-Control": "no-store"
 };
 
 let jwksCache = null;
 let jwksCacheTime = 0;
 
-// --------------------------------------------------
+// ==================================================
 // GENERAL UTILITIES
-// --------------------------------------------------
+// ==================================================
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       ...CORS_HEADERS,
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store",
-    },
+      "Content-Type": "application/json"
+    }
   });
 }
 
@@ -55,6 +54,13 @@ function round(value, digits = 2) {
     : null;
 }
 
+function randomHex(bytes = 32) {
+  const data = crypto.getRandomValues(new Uint8Array(bytes));
+  return [...data]
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -62,7 +68,7 @@ function sleep(ms) {
 function modelList(env) {
   return [...new Set([
     env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-    GEMINI_FALLBACK_MODEL,
+    GEMINI_FALLBACK_MODEL
   ])];
 }
 
@@ -81,10 +87,7 @@ function toUnixSeconds(value) {
     }
 
     const parsed = Date.parse(trimmed);
-
-    if (Number.isFinite(parsed)) {
-      return Math.floor(parsed / 1000);
-    }
+    if (Number.isFinite(parsed)) return Math.floor(parsed / 1000);
   }
 
   return null;
@@ -92,7 +95,6 @@ function toUnixSeconds(value) {
 
 function calculateAgeSeconds(timestamp) {
   const seconds = toUnixSeconds(timestamp);
-
   if (seconds === null) return null;
 
   return Math.max(
@@ -108,13 +110,11 @@ async function fetchJSON(url, timeoutMs = 15000) {
   try {
     const response = await fetch(url, {
       headers: { Accept: "application/json" },
-      signal: controller.signal,
+      signal: controller.signal
     });
 
     if (!response.ok) {
-      throw new Error(
-        `Provider returned HTTP ${response.status}`
-      );
+      throw new Error(`Provider returned HTTP ${response.status}`);
     }
 
     return await response.json();
@@ -124,27 +124,16 @@ async function fetchJSON(url, timeoutMs = 15000) {
 }
 
 function findNumberByKeys(data, keys, depth = 0) {
-  if (!data || typeof data !== "object" || depth > 6) {
-    return null;
-  }
+  if (!data || typeof data !== "object" || depth > 6) return null;
 
   for (const key of keys) {
-    const value = data[key];
-    const parsed = number(value);
-
-    if (parsed !== null && parsed > 0) {
-      return parsed;
-    }
+    const parsed = number(data[key]);
+    if (parsed !== null && parsed > 0) return parsed;
   }
 
   for (const value of Object.values(data)) {
     if (value && typeof value === "object") {
-      const result = findNumberByKeys(
-        value,
-        keys,
-        depth + 1
-      );
-
+      const result = findNumberByKeys(value, keys, depth + 1);
       if (result !== null) return result;
     }
   }
@@ -152,37 +141,38 @@ function findNumberByKeys(data, keys, depth = 0) {
   return null;
 }
 
-// --------------------------------------------------
+async function readJsonBody(request) {
+  try {
+    const body = await request.json();
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new Error();
+    }
+
+    return body;
+  } catch {
+    throw new Error("A valid JSON request body is required.");
+  }
+}
+
+// ==================================================
 // GOLD SPOT PRICE
-// --------------------------------------------------
+// ==================================================
 
 function extractSpotPrice(data) {
-  // XAUS documents spot_usd_oz as USD per troy ounce.
-  // Prefer it over generic nested "price" properties.
   const direct = number(data?.spot_usd_oz);
+  if (direct !== null && direct > 0) return direct;
 
-  if (direct !== null && direct > 0) {
-    return direct;
-  }
+  const nested = number(data?.data?.spot_usd_oz);
+  if (nested !== null && nested > 0) return nested;
 
-  const nestedDirect = number(data?.data?.spot_usd_oz);
-
-  if (nestedDirect !== null && nestedDirect > 0) {
-    return nestedDirect;
-  }
-
-  // The requested xau.price is also valid for USD/troy_oz.
   const xauPrice =
     number(data?.xau?.price) ??
     number(data?.data?.xau?.price);
 
-  if (xauPrice !== null && xauPrice > 0) {
-    return xauPrice;
-  }
+  if (xauPrice !== null && xauPrice > 0) return xauPrice;
 
-  return findNumberByKeys(data, [
-    "spot_usd_oz",
-  ]);
+  return findNumberByKeys(data, ["spot_usd_oz"]);
 }
 
 function getSpotTimestamp(data) {
@@ -203,18 +193,14 @@ async function getSpot() {
   const price = extractSpotPrice(data);
 
   if (price === null) {
-    throw new Error(
-      "XAUS did not return a valid USD Gold spot price."
-    );
+    throw new Error("XAUS did not return a valid USD Gold spot price.");
   }
 
   const timestamp = getSpotTimestamp(data);
   const timestampSeconds = toUnixSeconds(timestamp);
   const ageSeconds = calculateAgeSeconds(timestamp);
 
-  const stale =
-    ageSeconds === null ||
-    ageSeconds > 300;
+  const stale = ageSeconds === null || ageSeconds > 300;
 
   return {
     success: true,
@@ -231,17 +217,17 @@ async function getSpot() {
     stale,
     dataState: {
       status: stale ? "stale_or_unknown" : "fresh",
-      age_seconds: ageSeconds,
+      age_seconds: ageSeconds
     },
     tradableQuote: false,
     brokerSymbol: "XAUUSDm",
-    brokerFeedConnected: false,
+    brokerFeedConnected: false
   };
 }
 
-// --------------------------------------------------
+// ==================================================
 // XAUS INTRADAY DATA
-// --------------------------------------------------
+// ==================================================
 
 function hoursForRange(range) {
   const mapping = {
@@ -251,7 +237,7 @@ function hoursForRange(range) {
     "1mo": 48,
     "3mo": 48,
     "6mo": 48,
-    "1y": 48,
+    "1y": 48
   };
 
   return mapping[range] || null;
@@ -259,12 +245,8 @@ function hoursForRange(range) {
 
 function getIntradayPoints(data) {
   if (Array.isArray(data?.points)) return data.points;
-  if (Array.isArray(data?.data?.points)) {
-    return data.data.points;
-  }
-  if (Array.isArray(data?.result?.points)) {
-    return data.result.points;
-  }
+  if (Array.isArray(data?.data?.points)) return data.data.points;
+  if (Array.isArray(data?.result?.points)) return data.result.points;
   return [];
 }
 
@@ -275,21 +257,12 @@ function normalizeSamples(points) {
     const time = toUnixSeconds(point?.t ?? point?.time);
     const price = number(point?.p ?? point?.price);
 
-    if (
-      time === null ||
-      price === null ||
-      time <= 0 ||
-      price <= 0
-    ) {
-      continue;
+    if (time && price !== null && price > 0) {
+      unique.set(time, { time, price });
     }
-
-    unique.set(time, { time, price });
   }
 
-  return [...unique.values()].sort(
-    (a, b) => a.time - b.time
-  );
+  return [...unique.values()].sort((a, b) => a.time - b.time);
 }
 
 function calculateMedian(values) {
@@ -314,16 +287,9 @@ function sampleStatistics(samples) {
   let currentRun = 1;
 
   for (let i = 1; i < samples.length; i++) {
-    if (
-      Math.abs(
-        samples[i].price - samples[i - 1].price
-      ) < 0.000001
-    ) {
+    if (Math.abs(samples[i].price - samples[i - 1].price) < 0.000001) {
       currentRun++;
-      longestRepeatedRun = Math.max(
-        longestRepeatedRun,
-        currentRun
-      );
+      longestRepeatedRun = Math.max(longestRepeatedRun, currentRun);
     } else {
       currentRun = 1;
     }
@@ -332,53 +298,36 @@ function sampleStatistics(samples) {
   let latestRepeatedRun = 1;
 
   for (let i = samples.length - 1; i > 0; i--) {
-    if (
-      Math.abs(
-        samples[i].price - samples[i - 1].price
-      ) < 0.000001
-    ) {
+    if (Math.abs(samples[i].price - samples[i - 1].price) < 0.000001) {
       latestRepeatedRun++;
     } else {
       break;
     }
   }
 
-  const medianGap = calculateMedian(gaps);
-
-  const missingIntervals = gaps.filter(
-    gap => gap > SAMPLE_INTERVAL_SECONDS * 2
-  ).length;
-
   return {
-    medianSampleIntervalSeconds: medianGap,
-    missingIntervals,
+    medianSampleIntervalSeconds: calculateMedian(gaps),
+    missingIntervals: gaps.filter(
+      gap => gap > SAMPLE_INTERVAL_SECONDS * 2
+    ).length,
     longestRepeatedRun,
-    latestRepeatedRun,
+    latestRepeatedRun
   };
 }
 
 async function getIntraday(range = "5d") {
   const hours = hoursForRange(range);
-
-  if (!hours) {
-    throw new Error("Unsupported historical range.");
-  }
+  if (!hours) throw new Error("Unsupported historical range.");
 
   const url = new URL(INTRADAY_URL);
-
   url.searchParams.set("symbol", "xau");
   url.searchParams.set("hours", String(hours));
 
   const data = await fetchJSON(url.toString());
-
-  const samples = normalizeSamples(
-    getIntradayPoints(data)
-  );
+  const samples = normalizeSamples(getIntradayPoints(data));
 
   if (samples.length < 10) {
-    throw new Error(
-      `Insufficient XAUS observations: ${samples.length}`
-    );
+    throw new Error(`Insufficient XAUS observations: ${samples.length}`);
   }
 
   const latest = samples[samples.length - 1];
@@ -390,17 +339,8 @@ async function getIntraday(range = "5d") {
     data?.as_of ||
     null;
 
-  const providerAgeSeconds =
-    calculateAgeSeconds(providerTimestamp);
-
-  const coverageSeconds =
-    number(data?.coverage_seconds) ??
-    (latest.time - samples[0].time);
-
   const statistics = sampleStatistics(samples);
-
-  const frozenTail =
-    statistics.latestRepeatedRun >= 6;
+  const frozenTail = statistics.latestRepeatedRun >= 6;
 
   const stale =
     latestAgeSeconds === null ||
@@ -417,9 +357,11 @@ async function getIntraday(range = "5d") {
     maximumHours: MAX_INTRADAY_HOURS,
     samples,
     count: samples.length,
-    coverageSeconds,
+    coverageSeconds:
+      number(data?.coverage_seconds) ??
+      (latest.time - samples[0].time),
     providerTimestamp,
-    providerAgeSeconds,
+    providerAgeSeconds: calculateAgeSeconds(providerTimestamp),
     latestSampleTime: latest.time,
     latestSamplePrice: latest.price,
     latestSampleAgeSeconds: latestAgeSeconds,
@@ -428,40 +370,33 @@ async function getIntraday(range = "5d") {
     statistics,
     source: "XAUS intraday sampler",
     sourceType: "Observed external Gold spot prices",
-    brokerFeedConnected: false,
+    brokerFeedConnected: false
   };
 }
 
-// --------------------------------------------------
+// ==================================================
 // SAMPLE-BASED OHLC AGGREGATION
-// --------------------------------------------------
+// ==================================================
 
 function intervalSeconds(interval) {
-  const mapping = {
+  return ({
     "5m": 300,
     "15m": 900,
     "30m": 1800,
     "1h": 3600,
     "4h": 14400,
-    "1d": 86400,
-  };
-
-  return mapping[interval] || null;
+    "1d": 86400
+  })[interval] || null;
 }
 
 function aggregateSamples(samples, interval) {
   const seconds = intervalSeconds(interval);
-
-  if (!seconds) {
-    throw new Error("Unsupported candle interval.");
-  }
+  if (!seconds) throw new Error("Unsupported candle interval.");
 
   const buckets = new Map();
 
   for (const sample of samples) {
-    const bucketTime =
-      Math.floor(sample.time / seconds) * seconds;
-
+    const bucketTime = Math.floor(sample.time / seconds) * seconds;
     let candle = buckets.get(bucketTime);
 
     if (!candle) {
@@ -471,22 +406,13 @@ function aggregateSamples(samples, interval) {
         high: sample.price,
         low: sample.price,
         close: sample.price,
-        sampleCount: 0,
+        sampleCount: 0
       };
-
       buckets.set(bucketTime, candle);
     }
 
-    candle.high = Math.max(
-      candle.high,
-      sample.price
-    );
-
-    candle.low = Math.min(
-      candle.low,
-      sample.price
-    );
-
+    candle.high = Math.max(candle.high, sample.price);
+    candle.low = Math.min(candle.low, sample.price);
     candle.close = sample.price;
     candle.sampleCount++;
   }
@@ -497,7 +423,7 @@ function aggregateSamples(samples, interval) {
     .sort((a, b) => a.time - b.time)
     .map(candle => ({
       ...candle,
-      complete: candle.time + seconds <= now,
+      complete: candle.time + seconds <= now
     }));
 }
 
@@ -509,48 +435,28 @@ function validCandle(candle) {
     Number.isFinite(candle.low) &&
     Number.isFinite(candle.close) &&
     candle.open > 0 &&
-    candle.high >= Math.max(
-      candle.open,
-      candle.close,
-      candle.low
-    ) &&
-    candle.low <= Math.min(
-      candle.open,
-      candle.close,
-      candle.high
-    )
-  );
-}
-
-function getCompletedCandles(candles) {
-  return candles.filter(
-    candle => candle.complete && validCandle(candle)
+    candle.high >= Math.max(candle.open, candle.close, candle.low) &&
+    candle.low <= Math.min(candle.open, candle.close, candle.high)
   );
 }
 
 async function getCandles(interval = "15m", range = "5d") {
-  if (!intervalSeconds(interval)) {
-    throw new Error("Unsupported candle interval.");
-  }
+  const seconds = intervalSeconds(interval);
+  if (!seconds) throw new Error("Unsupported candle interval.");
 
   const intraday = await getIntraday(range);
 
-  const candles = aggregateSamples(
-    intraday.samples,
-    interval
-  ).filter(validCandle);
+  const candles = aggregateSamples(intraday.samples, interval)
+    .filter(validCandle);
 
-  const completed = getCompletedCandles(candles);
+  const completed = candles.filter(c => c.complete);
 
   if (!candles.length) {
     throw new Error("No valid aggregated candles were produced.");
   }
 
   const lastCandle = candles[candles.length - 1];
-  const lastCompleted =
-    completed[completed.length - 1] || null;
-
-  const seconds = intervalSeconds(interval);
+  const lastCompleted = completed[completed.length - 1] || null;
 
   return {
     success: true,
@@ -561,8 +467,7 @@ async function getCandles(interval = "15m", range = "5d") {
     range,
     requestedRange: range,
     effectiveCoverageHours: intraday.requestedHours,
-    rangeLimited:
-      ["5d", "1mo", "3mo", "6mo", "1y"].includes(range),
+    rangeLimited: ["5d", "1mo", "3mo", "6mo", "1y"].includes(range),
     candles,
     count: candles.length,
     usableCount: completed.length,
@@ -576,8 +481,7 @@ async function getCandles(interval = "15m", range = "5d") {
     lastUsableCandleClose: lastCompleted?.close ?? null,
     latestSampleTime: intraday.latestSampleTime,
     latestSamplePrice: intraday.latestSamplePrice,
-    latestSampleAgeSeconds:
-      intraday.latestSampleAgeSeconds,
+    latestSampleAgeSeconds: intraday.latestSampleAgeSeconds,
     providerTimestamp: intraday.providerTimestamp,
     providerAgeSeconds: intraday.providerAgeSeconds,
     candleAgeSeconds: intraday.latestSampleAgeSeconds,
@@ -588,102 +492,73 @@ async function getCandles(interval = "15m", range = "5d") {
     dataState: {
       status: intraday.stale ? "stale_or_frozen" : "fresh",
       as_of: intraday.providerTimestamp,
-      age_seconds: intraday.providerAgeSeconds,
+      age_seconds: intraday.providerAgeSeconds
     },
     aggregation: {
       intervalSeconds: seconds,
       method: "Open=first sample, High=max, Low=min, Close=last sample",
       volume: "Not supplied or fabricated",
-      incompleteCurrentCandleIncluded: true,
-    },
+      incompleteCurrentCandleIncluded: true
+    }
   };
 }
 
-// --------------------------------------------------
-// SPOT / LATEST SAMPLE CONSISTENCY
-// --------------------------------------------------
+// ==================================================
+// PRICE CONSISTENCY
+// ==================================================
 
 function comparePrices(spot, intraday) {
   const spotPrice = number(spot?.price);
   const samplePrice = number(intraday?.latestSamplePrice);
 
   if (spotPrice === null || samplePrice === null) {
-    return {
-      status: "unavailable",
-      reason: "A valid spot price or intraday sample is missing.",
-    };
+    return { status: "unavailable" };
   }
 
-  const spotTime = toUnixSeconds(
-    spot.timestampSeconds ?? spot.timestamp
-  );
-
-  const sampleTime = toUnixSeconds(
-    intraday.latestSampleTime
-  );
+  const spotTime = toUnixSeconds(spot.timestampSeconds ?? spot.timestamp);
+  const sampleTime = toUnixSeconds(intraday.latestSampleTime);
 
   if (spotTime === null || sampleTime === null) {
-    return {
-      status: "unavailable",
-      reason: "Price timestamps are missing.",
-    };
+    return { status: "unavailable", reason: "Missing price timestamps." };
   }
 
-  const timestampDifference = Math.abs(
-    spotTime - sampleTime
-  );
+  const timestampDifference = Math.abs(spotTime - sampleTime);
 
   if (timestampDifference > 600) {
     return {
       status: "unavailable",
       reason: "Spot and intraday observations are too far apart in time.",
-      timestampDifferenceSeconds: timestampDifference,
+      timestampDifferenceSeconds: timestampDifference
     };
   }
 
-  const difference = Math.abs(
-    spotPrice - samplePrice
-  );
-
-  const differencePercent =
-    (difference / spotPrice) * 100;
-
-  const allowedDifference = Math.max(
-    3,
-    spotPrice * 0.0015
-  );
+  const difference = Math.abs(spotPrice - samplePrice);
+  const differencePercent = difference / spotPrice * 100;
+  const allowedDifference = Math.max(3, spotPrice * 0.0015);
 
   return {
-    status:
-      difference <= allowedDifference
-        ? "aligned"
-        : "mismatch",
+    status: difference <= allowedDifference ? "aligned" : "mismatch",
     spotPrice: round(spotPrice),
     latestIntradayPrice: round(samplePrice),
     difference: round(difference),
     differencePercent: round(differencePercent, 4),
     allowedDifference: round(allowedDifference),
-    timestampDifferenceSeconds: timestampDifference,
+    timestampDifferenceSeconds: timestampDifference
   };
 }
 
-// --------------------------------------------------
+// ==================================================
 // TECHNICAL INDICATORS
-// --------------------------------------------------
+// ==================================================
 
 function ema(values, period) {
   if (values.length < period) return null;
 
   const multiplier = 2 / (period + 1);
-
-  let result =
-    values.slice(0, period).reduce((a, b) => a + b, 0) /
-    period;
+  let result = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
 
   for (let i = period; i < values.length; i++) {
-    result =
-      values[i] * multiplier +
-      result * (1 - multiplier);
+    result = values[i] * multiplier + result * (1 - multiplier);
   }
 
   return result;
@@ -697,7 +572,6 @@ function calculateRSI(values, period = 14) {
 
   for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
-
     if (change >= 0) gains += change;
     else losses -= change;
   }
@@ -708,20 +582,18 @@ function calculateRSI(values, period = 14) {
   for (let i = period + 1; i < values.length; i++) {
     const change = values[i] - values[i - 1];
 
-    avgGain =
-      (avgGain * (period - 1) +
-        Math.max(change, 0)) / period;
+    avgGain = (
+      avgGain * (period - 1) + Math.max(change, 0)
+    ) / period;
 
-    avgLoss =
-      (avgLoss * (period - 1) +
-        Math.max(-change, 0)) / period;
+    avgLoss = (
+      avgLoss * (period - 1) + Math.max(-change, 0)
+    ) / period;
   }
 
   if (avgLoss === 0) return 100;
 
-  const rs = avgGain / avgLoss;
-
-  return 100 - 100 / (1 + rs);
+  return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
 function calculateATR(candles, period = 14) {
@@ -733,36 +605,27 @@ function calculateATR(candles, period = 14) {
     const current = candles[i];
     const previous = candles[i - 1];
 
-    ranges.push(
-      Math.max(
-        current.high - current.low,
-        Math.abs(current.high - previous.close),
-        Math.abs(current.low - previous.close)
-      )
-    );
+    ranges.push(Math.max(
+      current.high - current.low,
+      Math.abs(current.high - previous.close),
+      Math.abs(current.low - previous.close)
+    ));
   }
 
   const recent = ranges.slice(-period);
-
-  return recent.reduce((a, b) => a + b, 0) /
-    recent.length;
+  return recent.reduce((a, b) => a + b, 0) / recent.length;
 }
 
-// --------------------------------------------------
+// ==================================================
 // ANALYSIS ENGINE
-// --------------------------------------------------
+// ==================================================
 
-function calculateAnalysis(
-  candleData,
-  spot,
-  interval,
-  range
-) {
+function calculateAnalysis(candleData, spot, interval, range) {
   const usable = candleData.candles.filter(
     candle => candle.complete && validCandle(candle)
   );
 
-  const closes = usable.map(candle => candle.close);
+  const closes = usable.map(c => c.close);
 
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
@@ -779,13 +642,11 @@ function calculateAnalysis(
     ? Math.max(...recent.map(c => c.high))
     : null;
 
-  const latestClose =
-    usable.length ? usable[usable.length - 1].close : null;
+  const latestClose = usable.length
+    ? usable[usable.length - 1].close
+    : null;
 
-  const alignment = comparePrices(
-    spot,
-    candleData
-  );
+  const alignment = comparePrices(spot, candleData);
 
   const checks = {
     spotFresh: !spot.stale,
@@ -797,25 +658,20 @@ function calculateAnalysis(
       ema20 !== null &&
       ema50 !== null &&
       rsi14 !== null &&
-      atr14 !== null,
+      atr14 !== null
   };
 
   const trend =
     ema20 !== null && ema50 !== null
-      ? ema20 > ema50
-        ? "BULLISH"
-        : ema20 < ema50
-          ? "BEARISH"
-          : "NEUTRAL"
+      ? ema20 > ema50 ? "BULLISH"
+        : ema20 < ema50 ? "BEARISH" : "NEUTRAL"
       : "UNAVAILABLE";
 
   let action = "WAIT";
-  let reason =
-    "Market conditions do not meet the selected signal rules.";
+  let reason = "Market conditions do not meet the selected signal rules.";
 
   if (!Object.values(checks).every(Boolean)) {
-    reason =
-      "Critical market-data or indicator checks failed. Trading signals are blocked.";
+    reason = "Critical market-data or indicator checks failed. Trading signals are blocked.";
   } else if (
     trend === "BULLISH" &&
     latestClose > ema20 &&
@@ -823,8 +679,7 @@ function calculateAnalysis(
     rsi14 <= 68
   ) {
     action = "BUY";
-    reason =
-      "Bullish EMA alignment, price above EMA20 and RSI within the selected range.";
+    reason = "Bullish EMA alignment, price above EMA20 and RSI within the selected range.";
   } else if (
     trend === "BEARISH" &&
     latestClose < ema20 &&
@@ -832,8 +687,7 @@ function calculateAnalysis(
     rsi14 >= 32
   ) {
     action = "SELL";
-    reason =
-      "Bearish EMA alignment, price below EMA20 and RSI within the selected range.";
+    reason = "Bearish EMA alignment, price below EMA20 and RSI within the selected range.";
   }
 
   let entry = null;
@@ -844,7 +698,6 @@ function calculateAnalysis(
 
   if (action !== "WAIT" && atr14 !== null) {
     entry = spot.price;
-
     const riskDistance = atr14 * 1.5;
 
     if (action === "BUY") {
@@ -860,36 +713,33 @@ function calculateAnalysis(
     }
   }
 
-  const confidenceChecks = [
+  const scoreChecks = [
     checks.spotFresh,
     checks.intradayFresh,
     checks.latestPriceAligned,
     checks.noFrozenTail,
     checks.enoughCompletedCandles,
     checks.indicatorsAvailable,
-    trend !== "NEUTRAL" && trend !== "UNAVAILABLE",
+    trend !== "NEUTRAL" && trend !== "UNAVAILABLE"
   ];
 
-  const confidenceScore = Math.round(
-    confidenceChecks.filter(Boolean).length /
-    confidenceChecks.length * 100
+  const dataQualityScore = Math.round(
+    scoreChecks.filter(Boolean).length / scoreChecks.length * 100
   );
 
   return {
     success: true,
     symbol: "XAUUSDm",
-    marketReference:
-      "External XAU/USD spot and XAUS sample-derived candles",
+    marketReference: "External XAU/USD spot and XAUS sample-derived candles",
     brokerFeedConnected: false,
     tradableQuote: false,
+    tradePermission: "NO_TRADE",
     timeframe: interval,
     range,
     generatedAt: new Date().toISOString(),
-
     action,
     reason,
     trend,
-
     indicators: {
       ema20: round(ema20),
       ema50: round(ema50),
@@ -898,24 +748,18 @@ function calculateAnalysis(
       support: round(support),
       resistance: round(resistance),
       lastCompletedCandleClose: round(latestClose),
-      externalSpotPrice: round(spot.price),
+      externalSpotPrice: round(spot.price)
     },
-
     dataIntegrity: {
       checks,
       priceAlignment: alignment,
       spotAgeSeconds: spot.ageSeconds,
-      latestSampleAgeSeconds:
-        candleData.latestSampleAgeSeconds,
+      latestSampleAgeSeconds: candleData.latestSampleAgeSeconds,
       completedCandleCount: usable.length,
       totalCandleCount: candleData.count,
       sampleStatistics: candleData.statistics,
-      coverageHours: round(
-        candleData.coverageSeconds / 3600,
-        2
-      ),
+      coverageHours: round(candleData.coverageSeconds / 3600, 2)
     },
-
     signal: {
       action,
       entry: round(entry),
@@ -923,35 +767,31 @@ function calculateAnalysis(
       takeProfit1: round(takeProfit1),
       takeProfit2: round(takeProfit2),
       takeProfit3: round(takeProfit3),
-      riskReward: action === "WAIT"
-        ? null
-        : "1:2 / 1:3 / 1:4",
-      confidenceScore,
-      confidenceType:
-        "Heuristic indicator and data-integrity score, not probability of profit",
-      executionStatus: "Manual trading only",
+      riskReward: action === "WAIT" ? null : "1:2 / 1:3 / 1:4",
+      dataQualityScore,
+      confidenceType: "Data-quality score, not probability of profit",
+      executionStatus: "Reference analysis only. Not executable."
     },
-
     limitations: [
       "External Gold reference data is not an Exness XAUUSDm broker quote.",
       "No live Exness broker feed is connected.",
       "Sample-derived candles are not exchange-traded OHLCV candles.",
-      "No real trading volume is available from the intraday samples.",
-      "Historical intraday coverage is limited to a maximum of 48 hours per request.",
+      "No real trading volume is available.",
+      "Historical intraday coverage is limited to 48 hours.",
       "Broker spread, slippage and contract specifications are not verified.",
       "This is a rule-based technical screen, not a trained or backtested predictive model.",
-      "No automatic trade execution is connected.",
-    ],
+      "Automatic trade execution is not connected."
+    ]
   };
 }
 
-// --------------------------------------------------
+// ==================================================
 // GEMINI AI
-// --------------------------------------------------
+// ==================================================
 
 async function callGemini(model, apiKey, prompt) {
   const endpoint =
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   let lastError = null;
 
@@ -961,16 +801,17 @@ async function callGemini(model, apiKey, prompt) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
           contents: [{
-            parts: [{ text: prompt }],
+            parts: [{ text: prompt }]
           }],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: 1200,
-          },
-        }),
+            maxOutputTokens: 1200
+          }
+        })
       });
 
       if (response.ok) {
@@ -981,33 +822,26 @@ async function callGemini(model, apiKey, prompt) {
           .join("\n")
           .trim();
 
-        if (!text) {
-          throw new Error("Gemini returned an empty response.");
-        }
+        if (!text) throw new Error("Gemini returned an empty response.");
 
         return {
           success: true,
           model,
-          text,
+          text
         };
       }
 
       const detail = await response.text();
-
       lastError = new Error(
-        `Gemini HTTP ${response.status}: ${detail.slice(0, 350)}`
+        `Gemini HTTP ${response.status}: ${detail.slice(0, 250)}`
       );
 
-      if (![429, 500, 502, 503, 504].includes(response.status)) {
-        break;
-      }
+      if (![429, 500, 502, 503, 504].includes(response.status)) break;
     } catch (error) {
       lastError = error;
     }
 
-    if (attempt < 2) {
-      await sleep(1000 * attempt);
-    }
+    if (attempt < 2) await sleep(1000 * attempt);
   }
 
   throw lastError || new Error("Gemini request failed.");
@@ -1023,54 +857,36 @@ async function runGemini(env, prompt) {
 
   for (const model of models) {
     try {
-      const result = await callGemini(
-        model,
-        env.GEMINI_API_KEY,
-        prompt
-      );
+      const result = await callGemini(model, env.GEMINI_API_KEY, prompt);
 
       return {
         ...result,
-        fallbackUsed: model !== models[0],
+        fallbackUsed: model !== models[0]
       };
     } catch (error) {
-      failures.push({
-        model,
-        error: error.message,
-      });
+      failures.push(`${model}: ${error.message}`);
     }
   }
 
-  throw new Error(
-    "All Gemini models failed: " +
-    failures.map(f => `${f.model}: ${f.error}`).join(" | ")
-  );
+  throw new Error("All Gemini models failed: " + failures.join(" | "));
 }
 
-// --------------------------------------------------
+// ==================================================
 // FIREBASE AUTHENTICATION
-// --------------------------------------------------
+// ==================================================
 
 function decodeBase64Url(value) {
-  const base64 = value
-    .replace(/-/g, "+")
-    .replace(/_/g, "/");
-
-  const padded =
-    base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
   const binary = atob(padded);
 
-  return Uint8Array.from(
-    binary,
-    character => character.charCodeAt(0)
-  );
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
 }
 
-async function getFirebaseKeys() {
+async function getFirebaseKeys(forceRefresh = false) {
   const now = Date.now();
 
-  if (jwksCache && now - jwksCacheTime < 3600000) {
+  if (!forceRefresh && jwksCache && now - jwksCacheTime < 3600000) {
     return jwksCache;
   }
 
@@ -1081,7 +897,6 @@ async function getFirebaseKeys() {
   }
 
   const data = await response.json();
-
   jwksCache = data.keys || [];
   jwksCacheTime = now;
 
@@ -1090,10 +905,7 @@ async function getFirebaseKeys() {
 
 async function verifyFirebaseToken(token) {
   const parts = token.split(".");
-
-  if (parts.length !== 3) {
-    throw new Error("Invalid Firebase ID token.");
-  }
+  if (parts.length !== 3) throw new Error("Invalid Firebase ID token.");
 
   const header = JSON.parse(
     new TextDecoder().decode(decodeBase64Url(parts[0]))
@@ -1112,8 +924,12 @@ async function verifyFirebaseToken(token) {
   if (
     payload.aud !== PROJECT_ID ||
     payload.iss !== FIREBASE_ISSUER ||
+    typeof payload.sub !== "string" ||
     !payload.sub ||
     payload.sub.length > 128 ||
+    !Number.isFinite(payload.exp) ||
+    !Number.isFinite(payload.iat) ||
+    !Number.isFinite(payload.auth_time) ||
     payload.exp <= now ||
     payload.iat > now + 60 ||
     payload.auth_time > now + 60
@@ -1121,20 +937,22 @@ async function verifyFirebaseToken(token) {
     throw new Error("Firebase token claims are invalid or expired.");
   }
 
-  const keys = await getFirebaseKeys();
-  const jwk = keys.find(key => key.kid === header.kid);
+  let keys = await getFirebaseKeys();
+  let jwk = keys.find(key => key.kid === header.kid);
 
   if (!jwk) {
-    jwksCache = null;
-    throw new Error("Firebase signing key was not found.");
+    keys = await getFirebaseKeys(true);
+    jwk = keys.find(key => key.kid === header.kid);
   }
+
+  if (!jwk) throw new Error("Firebase signing key was not found.");
 
   const publicKey = await crypto.subtle.importKey(
     "jwk",
     jwk,
     {
       name: "RSASSA-PKCS1-v1_5",
-      hash: "SHA-256",
+      hash: "SHA-256"
     },
     false,
     ["verify"]
@@ -1147,101 +965,522 @@ async function verifyFirebaseToken(token) {
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
   );
 
-  if (!valid) {
-    throw new Error("Firebase token signature is invalid.");
-  }
+  if (!valid) throw new Error("Firebase token signature is invalid.");
 
   return payload;
 }
 
-// --------------------------------------------------
+async function getAuthenticatedUser(request) {
+  const authorization = request.headers.get("Authorization") || "";
+
+  if (!authorization.startsWith("Bearer ")) {
+    throw new Error("Firebase authentication is required.");
+  }
+
+  return verifyFirebaseToken(authorization.slice(7));
+}
+
+// ==================================================
+// D1 AND MT5 SECURITY UTILITIES
+// ==================================================
+
+function requireDatabase(env) {
+  if (!env.BOT_DB) throw new Error("BOT_DB D1 binding is missing.");
+  if (!env.EA_SHARED_SECRET) throw new Error("EA_SHARED_SECRET is missing.");
+}
+
+async function hashDeviceValue(value, env) {
+  const input = new TextEncoder().encode(
+    `${env.EA_SHARED_SECRET}:${value}`
+  );
+
+  const digest = await crypto.subtle.digest("SHA-256", input);
+
+  return [...new Uint8Array(digest)]
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// ==================================================
+// MT5 PAIRING
+// ==================================================
+
+async function createPairCode(request, env) {
+  requireDatabase(env);
+
+  const user = await getAuthenticatedUser(request);
+  const code = randomHex(32);
+  const codeHash = await hashDeviceValue(code, env);
+  const id = randomHex(16);
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+  await env.BOT_DB.prepare(`
+    INSERT INTO device_pair_codes
+      (id, user_uid, code_hash, expires_at)
+    VALUES (?, ?, ?, ?)
+  `).bind(id, user.sub, codeHash, expiresAt).run();
+
+  return json({
+    success: true,
+    pairingCode: code,
+    expiresAt,
+    instructions: "Enter this one-time code into your MT5 Expert Advisor. It expires in 10 minutes."
+  });
+}
+
+async function pairMT5Device(request, env) {
+  requireDatabase(env);
+
+  const body = await readJsonBody(request);
+  const code = String(body.code || "").trim();
+  const deviceName = String(body.deviceName || "MT5 Terminal").trim();
+
+  if (!/^[a-f0-9]{64}$/i.test(code)) {
+    return errorResponse("Invalid pairing code.", 400);
+  }
+
+  if (!deviceName || deviceName.length > 80) {
+    return errorResponse("Invalid device name.", 400);
+  }
+
+  const codeHash = await hashDeviceValue(code, env);
+
+  // Atomically consume the code. A second request cannot reuse it.
+  const pairRecord = await env.BOT_DB.prepare(`
+    UPDATE device_pair_codes
+    SET used_at = CURRENT_TIMESTAMP
+    WHERE code_hash = ?
+      AND used_at IS NULL
+      AND expires_at > ?
+    RETURNING id, user_uid
+  `).bind(codeHash, new Date().toISOString()).first();
+
+  if (!pairRecord) {
+    return errorResponse("Pairing code is invalid, expired or already used.", 401);
+  }
+
+  const deviceId = randomHex(16);
+  const deviceToken = randomHex(32);
+  const tokenHash = await hashDeviceValue(deviceToken, env);
+
+  try {
+    await env.BOT_DB.prepare(`
+      INSERT INTO bot_devices
+        (id, user_uid, device_name, broker, symbol, status,
+         token_hash, token_last4, paired_at, last_seen)
+      VALUES (?, ?, ?, 'Exness', 'XAUUSDm', 'paired',
+              ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).bind(
+      deviceId,
+      pairRecord.user_uid,
+      deviceName,
+      tokenHash,
+      deviceToken.slice(-4)
+    ).run();
+  } catch {
+    return errorResponse(
+      "Device registration failed. Generate a new pairing code.",
+      500
+    );
+  }
+
+  return json({
+    success: true,
+    deviceId,
+    deviceToken,
+    broker: "Exness",
+    symbol: "XAUUSDm",
+    message: "Device paired. Save this token securely; it will not be shown again."
+  });
+}
+
+// ==================================================
+// MT5 DEVICE AUTHENTICATION
+// ==================================================
+
+async function getAuthenticatedDevice(request, env) {
+  requireDatabase(env);
+
+  const authorization = request.headers.get("Authorization") || "";
+
+  if (!authorization.startsWith("Bearer ")) {
+    throw new Error("MT5 device token is required.");
+  }
+
+  const token = authorization.slice(7).trim();
+
+  if (!/^[a-f0-9]{64}$/i.test(token)) {
+    throw new Error("Invalid MT5 device token.");
+  }
+
+  const tokenHash = await hashDeviceValue(token, env);
+
+  const device = await env.BOT_DB.prepare(`
+    SELECT id, user_uid, device_name, broker, symbol, status
+    FROM bot_devices
+    WHERE token_hash = ?
+  `).bind(tokenHash).first();
+
+  if (!device || device.status !== "paired") {
+    throw new Error("MT5 device is not paired or has been disabled.");
+  }
+
+  return device;
+}
+
+// ==================================================
+// MT5 HEARTBEAT
+// ==================================================
+
+async function mt5Heartbeat(request, env) {
+  const device = await getAuthenticatedDevice(request, env);
+
+  await env.BOT_DB.prepare(`
+    UPDATE bot_devices
+    SET last_seen = CURRENT_TIMESTAMP
+    WHERE id = ? AND user_uid = ?
+  `).bind(device.id, device.user_uid).run();
+
+  const settings = await env.BOT_DB.prepare(`
+    SELECT automation_enabled, execution_mode, risk_percent,
+           daily_loss_limit_percent, max_open_positions,
+           minimum_risk_reward
+    FROM bot_settings
+    WHERE user_uid = ?
+  `).bind(device.user_uid).first();
+
+  // This version deliberately forces execution to remain disabled.
+  return json({
+    success: true,
+    connected: true,
+    deviceId: device.id,
+    broker: device.broker,
+    symbol: device.symbol,
+    automationEnabled: false,
+    executionMode: "DISABLED",
+    settings: settings || {
+      automation_enabled: 0,
+      execution_mode: "DISABLED",
+      risk_percent: 0.25,
+      daily_loss_limit_percent: 1.5,
+      max_open_positions: 1,
+      minimum_risk_reward: 1.5
+    },
+    serverTime: new Date().toISOString()
+  });
+}
+
+// ==================================================
+// MT5 COMMAND POLLING AND ACKNOWLEDGEMENTS
+// ==================================================
+
+async function mt5GetCommands(request, env) {
+  const device = await getAuthenticatedDevice(request, env);
+  const now = new Date().toISOString();
+
+  await env.BOT_DB.prepare(`
+    UPDATE trade_commands
+    SET status = 'EXPIRED'
+    WHERE device_id = ?
+      AND status = 'PENDING'
+      AND expires_at <= ?
+  `).bind(device.id, now).run();
+
+  const command = await env.BOT_DB.prepare(`
+    SELECT id, command_type, payload, created_at, expires_at
+    FROM trade_commands
+    WHERE device_id = ?
+      AND user_uid = ?
+      AND status = 'PENDING'
+      AND expires_at > ?
+    ORDER BY created_at ASC
+    LIMIT 1
+  `).bind(device.id, device.user_uid, now).first();
+
+  return json({
+    success: true,
+    command: command ? {
+      id: command.id,
+      type: command.command_type,
+      payload: JSON.parse(command.payload),
+      createdAt: command.created_at,
+      expiresAt: command.expires_at
+    } : null
+  });
+}
+
+async function mt5AcknowledgeCommand(request, env) {
+  const device = await getAuthenticatedDevice(request, env);
+  const body = await readJsonBody(request);
+
+  const commandId = String(body.commandId || "");
+  const status = String(body.status || "").toUpperCase();
+
+  if (!/^[a-f0-9]{32}$/i.test(commandId)) {
+    return errorResponse("Invalid command ID.", 400);
+  }
+
+  if (!["RECEIVED", "COMPLETED", "FAILED"].includes(status)) {
+    return errorResponse("Invalid acknowledgement status.", 400);
+  }
+
+  const resultText = body.result === undefined
+    ? null
+    : JSON.stringify(body.result).slice(0, 5000);
+
+  const update = await env.BOT_DB.prepare(`
+    UPDATE trade_commands
+    SET status = ?,
+        acknowledged_at = CASE
+          WHEN ? = 'RECEIVED' THEN CURRENT_TIMESTAMP
+          ELSE acknowledged_at
+        END,
+        completed_at = CASE
+          WHEN ? IN ('COMPLETED', 'FAILED') THEN CURRENT_TIMESTAMP
+          ELSE completed_at
+        END,
+        result = COALESCE(?, result)
+    WHERE id = ?
+      AND device_id = ?
+      AND user_uid = ?
+      AND status IN ('PENDING', 'RECEIVED')
+  `).bind(
+    status,
+    status,
+    status,
+    resultText,
+    commandId,
+    device.id,
+    device.user_uid
+  ).run();
+
+  if (!update.meta || update.meta.changes !== 1) {
+    return errorResponse("Command not found or no longer awaiting acknowledgement.", 404);
+  }
+
+  return json({ success: true, commandId, status });
+}
+
+// ==================================================
+// MT5 TRADE REPORTS
+// ==================================================
+
+async function mt5SubmitReport(request, env) {
+  const device = await getAuthenticatedDevice(request, env);
+  const body = await readJsonBody(request);
+
+  const symbol = String(body.symbol || "");
+  const direction = String(body.direction || "").toUpperCase();
+  const status = String(body.status || "").toUpperCase();
+
+  if (symbol !== "XAUUSDm") {
+    return errorResponse("Only XAUUSDm reports are accepted.", 400);
+  }
+
+  if (!["BUY", "SELL"].includes(direction)) {
+    return errorResponse("Invalid trade direction.", 400);
+  }
+
+  if (!["OPEN", "CLOSED", "REJECTED", "FAILED"].includes(status)) {
+    return errorResponse("Invalid trade report status.", 400);
+  }
+
+  const fields = [
+    "volume", "entryPrice", "stopLoss",
+    "takeProfit", "exitPrice", "profit"
+  ];
+
+  const values = {};
+
+  for (const field of fields) {
+    const raw = body[field];
+
+    values[field] =
+      raw === null || raw === undefined
+        ? null
+        : number(raw);
+
+    if (
+      raw !== null &&
+      raw !== undefined &&
+      values[field] === null
+    ) {
+      return errorResponse(`Invalid numeric field: ${field}`, 400);
+    }
+  }
+
+  const reportId = randomHex(16);
+
+  await env.BOT_DB.prepare(`
+    INSERT INTO trade_reports
+      (id, user_uid, device_id, command_id, broker_ticket,
+       symbol, direction, volume, entry_price, stop_loss,
+       take_profit, exit_price, profit, status, report_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    reportId,
+    device.user_uid,
+    device.id,
+    body.commandId ? String(body.commandId).slice(0, 100) : null,
+    body.brokerTicket ? String(body.brokerTicket).slice(0, 100) : null,
+    symbol,
+    direction,
+    values.volume,
+    values.entryPrice,
+    values.stopLoss,
+    values.takeProfit,
+    values.exitPrice,
+    values.profit,
+    status,
+    JSON.stringify(body).slice(0, 10000)
+  ).run();
+
+  return json({ success: true, reportId });
+}
+
+// ==================================================
+// DEVICE LIST
+// ==================================================
+
+async function listMT5Devices(request, env) {
+  requireDatabase(env);
+  const user = await getAuthenticatedUser(request);
+
+  const result = await env.BOT_DB.prepare(`
+    SELECT id, device_name, broker, symbol, status,
+           last_seen, paired_at, token_last4
+    FROM bot_devices
+    WHERE user_uid = ?
+    ORDER BY created_at DESC
+  `).bind(user.sub).all();
+
+  return json({
+    success: true,
+    devices: result.results || []
+  });
+}
+
+// ==================================================
+// BOT SETTINGS
+// ==================================================
+
+async function getBotSettings(request, env) {
+  requireDatabase(env);
+  const user = await getAuthenticatedUser(request);
+
+  const settings = await env.BOT_DB.prepare(`
+    SELECT automation_enabled, execution_mode, risk_percent,
+           daily_loss_limit_percent, max_open_positions,
+           minimum_risk_reward, updated_at
+    FROM bot_settings
+    WHERE user_uid = ?
+  `).bind(user.sub).first();
+
+  return json({
+    success: true,
+    settings: settings || {
+      automation_enabled: 0,
+      execution_mode: "DISABLED",
+      risk_percent: 0.25,
+      daily_loss_limit_percent: 1.5,
+      max_open_positions: 1,
+      minimum_risk_reward: 1.5
+    },
+    executionAllowed: false
+  });
+}
+
+async function updateBotSettings(request, env) {
+  requireDatabase(env);
+  const user = await getAuthenticatedUser(request);
+  const body = await readJsonBody(request);
+
+  const risk = number(body.risk_percent ?? 0.25);
+  const dailyLoss = number(body.daily_loss_limit_percent ?? 1.5);
+  const maxPositions = number(body.max_open_positions ?? 1);
+  const minimumRR = number(body.minimum_risk_reward ?? 1.5);
+
+  if (
+    risk === null || risk <= 0 || risk > 0.5 ||
+    dailyLoss === null || dailyLoss <= 0 || dailyLoss > 2 ||
+    maxPositions !== 1 ||
+    minimumRR === null || minimumRR < 1.5 || minimumRR > 10
+  ) {
+    return errorResponse(
+      "Settings outside the permitted conservative configuration.",
+      400
+    );
+  }
+
+  // Automation cannot be enabled by this Worker version.
+  await env.BOT_DB.prepare(`
+    INSERT INTO bot_settings
+      (user_uid, automation_enabled, execution_mode,
+       risk_percent, daily_loss_limit_percent,
+       max_open_positions, minimum_risk_reward, updated_at)
+    VALUES (?, 0, 'DISABLED', ?, ?, 1, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_uid) DO UPDATE SET
+      automation_enabled = 0,
+      execution_mode = 'DISABLED',
+      risk_percent = excluded.risk_percent,
+      daily_loss_limit_percent = excluded.daily_loss_limit_percent,
+      max_open_positions = 1,
+      minimum_risk_reward = excluded.minimum_risk_reward,
+      updated_at = CURRENT_TIMESTAMP
+  `).bind(
+    user.sub,
+    risk,
+    dailyLoss,
+    minimumRR
+  ).run();
+
+  return json({
+    success: true,
+    executionAllowed: false,
+    message: "Settings saved. Automated execution remains disabled."
+  });
+}
+
+// ==================================================
 // AUTHENTICATED AI ENDPOINT
-// --------------------------------------------------
+// ==================================================
 
 async function handleAI(request, env) {
   if (!env.GEMINI_API_KEY) {
-    return errorResponse(
-      "Gemini API key is not configured.",
-      503
-    );
-  }
-
-  const authorization =
-    request.headers.get("Authorization") || "";
-
-  const token = authorization.startsWith("Bearer ")
-    ? authorization.slice(7)
-    : null;
-
-  if (!token) {
-    return errorResponse(
-      "Firebase authentication token is required.",
-      401
-    );
+    return errorResponse("Gemini API key is not configured.", 503);
   }
 
   try {
-    await verifyFirebaseToken(token);
+    await getAuthenticatedUser(request);
   } catch (error) {
-    return errorResponse(
-      `Authentication failed: ${error.message}`,
-      401
-    );
+    return errorResponse(`Authentication failed: ${error.message}`, 401);
   }
 
   let body;
 
   try {
-    body = await request.json();
-  } catch {
-    return errorResponse(
-      "Request body must contain valid JSON.",
-      400
-    );
+    body = await readJsonBody(request);
+  } catch (error) {
+    return errorResponse(error.message, 400);
   }
 
-  if (
-    !body.analysis ||
-    typeof body.analysis !== "object" ||
-    Array.isArray(body.analysis)
-  ) {
-    return errorResponse(
-      "A valid analysis object is required.",
-      400
-    );
+  const interval = String(body.interval || "15m");
+  const range = String(body.range || "2d");
+
+  if (!intervalSeconds(interval) || !hoursForRange(range)) {
+    return errorResponse("Unsupported interval or historical range.", 400);
   }
 
-  const analysis = body.analysis;
+  try {
+    // Recompute the analysis on the server; do not trust a client-supplied signal.
+    const [spot, candles] = await Promise.all([
+      getSpot(),
+      getCandles(interval, range)
+    ]);
 
-  const suppliedAction = String(
-    analysis.action ||
-    analysis.signal?.action ||
-    "WAIT"
-  ).toUpperCase();
+    const analysis = calculateAnalysis(candles, spot, interval, range);
 
-  if (!["BUY", "SELL", "WAIT"].includes(suppliedAction)) {
-    return errorResponse("Invalid analysis action.", 400);
-  }
-
-  const integrity = analysis.dataIntegrity?.checks || {};
-
-  const criticalChecksPassed =
-    Object.keys(integrity).length > 0 &&
-    Object.values(integrity).every(value => value === true);
-
-  const safeAction =
-    criticalChecksPassed ? suppliedAction : "WAIT";
-
-  const safeAnalysis = {
-    ...analysis,
-    action: safeAction,
-    signal: {
-      ...analysis.signal,
-      action: safeAction,
-    },
-  };
-
-  const prompt = `
+    const prompt = `
 You are the AI interpretation component of mentor_forexbot.
 The system focuses exclusively on Gold.
 
@@ -1249,11 +1488,10 @@ STRICT RULES:
 - Use only the supplied analysis object.
 - Never invent prices, candles, indicators, news or economic events.
 - Never claim an Exness broker feed is connected.
-- Never change WAIT into BUY or SELL.
-- If the supplied action is WAIT, your conclusion must remain WAIT.
-- If critical data-integrity checks fail, explain why trading is blocked.
+- Never recommend executing a trade from this external reference feed.
+- Explain that trade permission is NO_TRADE.
 - Never promise profitable trades.
-- Never call a heuristic score a win probability.
+- Never call a heuristic or data-quality score a win probability.
 - Sample-derived candles are not exchange-traded candles.
 - No automatic trade execution is available.
 
@@ -1263,35 +1501,36 @@ Explain:
 3. RSI and ATR.
 4. Support and resistance.
 5. Price alignment and data freshness.
-6. The supplied BUY, SELL or WAIT action.
-7. Risk and invalidation conditions.
-8. Limitations of external Gold reference data.
+6. The technical BUY, SELL or WAIT observation, if any.
+7. Why execution is not authorized.
+8. Risk and invalidation conditions.
+9. Limitations of external Gold reference data.
 
 ANALYSIS DATA:
-${JSON.stringify(safeAnalysis)}
+${JSON.stringify(analysis)}
 `;
 
-  try {
     const result = await runGemini(env, prompt);
 
     return json({
       success: true,
       model: result.model,
       fallbackUsed: result.fallbackUsed,
-      enforcedAction: safeAction,
+      enforcedAction: analysis.action,
+      tradePermission: "NO_TRADE",
       analysis: result.text,
-      generatedAt: new Date().toISOString(),
+      generatedAt: new Date().toISOString()
     });
   } catch (error) {
     return errorResponse(error.message, 503);
   }
 }
 
-// --------------------------------------------------
-// AUTOMATED DIAGNOSTICS
-// --------------------------------------------------
+// ==================================================
+// DIAGNOSTICS
+// ==================================================
 
-async function getDiagnostics(env) {
+async function getDiagnostics(env, request) {
   const checks = [];
 
   function addCheck(name, status, details) {
@@ -1304,16 +1543,12 @@ async function getDiagnostics(env) {
   try {
     spot = await getSpot();
 
-    addCheck(
-      "Gold spot API",
-      spot.stale ? "FAIL" : "PASS",
-      {
-        price: spot.price,
-        timestamp: spot.timestamp,
-        ageSeconds: spot.ageSeconds,
-        stale: spot.stale,
-      }
-    );
+    addCheck("Gold spot API", spot.stale ? "FAIL" : "PASS", {
+      price: spot.price,
+      timestamp: spot.timestamp,
+      ageSeconds: spot.ageSeconds,
+      stale: spot.stale
+    });
   } catch (error) {
     addCheck("Gold spot API", "FAIL", error.message);
   }
@@ -1321,31 +1556,16 @@ async function getDiagnostics(env) {
   try {
     candles = await getCandles("15m", "2d");
 
-    addCheck(
-      "XAUS intraday API",
-      candles.dataStale ? "FAIL" : "PASS",
-      {
-        count: candles.count,
-        completedCandles: candles.usableCount,
-        latestSampleTime: candles.latestSampleTime,
-        latestSamplePrice: candles.latestSamplePrice,
-        latestSampleAgeSeconds:
-          candles.latestSampleAgeSeconds,
-        coverageHours: round(
-          candles.coverageSeconds / 3600,
-          2
-        ),
-        medianSampleIntervalSeconds:
-          candles.statistics.medianSampleIntervalSeconds,
-        missingIntervals:
-          candles.statistics.missingIntervals,
-        longestRepeatedRun:
-          candles.statistics.longestRepeatedRun,
-        latestRepeatedRun:
-          candles.statistics.latestRepeatedRun,
-        frozenTail: candles.frozenTail,
-      }
-    );
+    addCheck("XAUS intraday API", candles.dataStale ? "FAIL" : "PASS", {
+      count: candles.count,
+      completedCandles: candles.usableCount,
+      latestSampleTime: candles.latestSampleTime,
+      latestSamplePrice: candles.latestSamplePrice,
+      latestSampleAgeSeconds: candles.latestSampleAgeSeconds,
+      coverageHours: round(candles.coverageSeconds / 3600, 2),
+      statistics: candles.statistics,
+      frozenTail: candles.frozenTail
+    });
 
     addCheck(
       "OHLC aggregation",
@@ -1354,7 +1574,7 @@ async function getDiagnostics(env) {
         source: candles.source,
         candleType: candles.sourceType,
         volumeAvailable: candles.volumeAvailable,
-        candleCount: candles.count,
+        candleCount: candles.count
       }
     );
   } catch (error) {
@@ -1380,88 +1600,79 @@ async function getDiagnostics(env) {
 
   addCheck(
     "Firebase project configuration",
-    PROJECT_ID && FIREBASE_ISSUER ? "PASS" : "FAIL",
-    "Firebase project and issuer are configured. Live token verification is performed on the AI endpoint."
+    "PASS",
+    "Firebase token verification is used on authenticated endpoints."
   );
 
-  try {
-    const result = await runGemini(
-      env,
-      "Reply with the single word OK."
-    );
+  if (request && new URL(request.url).searchParams.get("deep") === "1") {
+    try {
+      const result = await runGemini(env, "Reply with the single word OK.");
 
+      addCheck("Gemini AI", "PASS", {
+        respondingModel: result.model,
+        fallbackUsed: result.fallbackUsed
+      });
+    } catch (error) {
+      addCheck("Gemini AI", "FAIL", error.message);
+    }
+  } else {
     addCheck(
       "Gemini AI",
-      "PASS",
-      {
-        respondingModel: result.model,
-        fallbackUsed: result.fallbackUsed,
-        availableModels: modelList(env),
-      }
+      env.GEMINI_API_KEY ? "CONFIGURED" : "WARNING",
+      "A live Gemini request was not made. Add ?deep=1 to test it."
     );
-  } catch (error) {
-    addCheck("Gemini AI", "FAIL", error.message);
   }
 
   addCheck(
     "Exness broker connection",
     "WARNING",
-    "No live Exness XAUUSDm feed is connected. External XAU/USD data is reference data only."
+    "No live Exness XAUUSDm feed is connected."
   );
 
   addCheck(
     "Automatic trade execution",
     "INFO",
-    "Disabled intentionally. Trades must be placed manually."
+    "Disabled intentionally. This Worker does not authorize live trade execution."
   );
 
   const criticalNames = [
     "Gold spot API",
     "XAUS intraday API",
     "OHLC aggregation",
-    "Spot/latest-sample consistency",
+    "Spot/latest-sample consistency"
   ];
 
   const criticalFailure = checks.some(
-    check =>
-      criticalNames.includes(check.name) &&
-      check.status !== "PASS"
+    c => criticalNames.includes(c.name) && c.status !== "PASS"
   );
 
-  const otherFailure = checks.some(
-    check => check.status === "FAIL"
-  );
-
-  const overall = otherFailure
-    ? "FAIL"
-    : checks.some(check => check.status === "WARNING")
-      ? "WARNING"
-      : "PASS";
+  const otherFailure = checks.some(c => c.status === "FAIL");
 
   return {
     success: true,
     service: "mentor_forexbot",
-    overall,
+    overall: otherFailure
+      ? "FAIL"
+      : checks.some(c => c.status === "WARNING")
+        ? "WARNING"
+        : "PASS",
     criticalDataChecksPassed: !criticalFailure,
     testedAt: new Date().toISOString(),
     checks,
-    tradingPermission:
-      criticalFailure
-        ? "Trading signals are blocked because critical market-data checks failed."
-        : "Critical market-data checks passed. This does not establish a profitable trading strategy or confirm an Exness execution price.",
+    tradingPermission: "NO_TRADE"
   };
 }
 
-// --------------------------------------------------
+// ==================================================
 // MAIN CLOUDFLARE WORKER
-// --------------------------------------------------
+// ==================================================
 
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
-        headers: CORS_HEADERS,
+        headers: CORS_HEADERS
       });
     }
 
@@ -1469,10 +1680,9 @@ export default {
     const path = url.pathname;
 
     try {
-      if (
-        path === "/api/health" &&
-        request.method === "GET"
-      ) {
+      // ---------------- HEALTH ----------------
+
+      if (path === "/api/health" && request.method === "GET") {
         return json({
           success: true,
           service: "mentor_forexbot",
@@ -1484,80 +1694,138 @@ export default {
           brokerConnection: false,
           spotProvider: "XAUS",
           candleProvider: "XAUS intraday sampler",
-          candleConstruction:
-            "OHLC aggregated from observed 5-minute price samples",
+          candleConstruction: "OHLC aggregated from observed 5-minute price samples",
           maximumHistoricalCoverageHours: MAX_INTRADAY_HOURS,
           volumeAvailable: false,
           aiConfigured: Boolean(env.GEMINI_API_KEY),
-          aiPrimaryModel:
-            env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+          aiPrimaryModel: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
           aiFallbackModel: GEMINI_FALLBACK_MODEL,
-          authentication:
-            "Firebase ID token verification on AI endpoint",
-          execution:
-            "Manual trading only. No MT5 execution connection.",
+          d1Configured: Boolean(env.BOT_DB),
+          deviceSecretConfigured: Boolean(env.EA_SHARED_SECRET),
+          authentication: "Firebase ID token and paired MT5 device token",
+          execution: "Disabled. No live trade execution is authorized."
         });
       }
 
-      if (
-        path === "/api/diagnostics" &&
-        request.method === "GET"
-      ) {
-        return json(await getDiagnostics(env));
+      // ---------------- DIAGNOSTICS ----------------
+
+      if (path === "/api/diagnostics" && request.method === "GET") {
+        return json(await getDiagnostics(env, request));
       }
 
-      if (
-        path === "/api/spot" &&
-        request.method === "GET"
-      ) {
+      // ---------------- MARKET DATA ----------------
+
+      if (path === "/api/spot" && request.method === "GET") {
         return json(await getSpot());
       }
 
-      if (
-        path === "/api/candles" &&
-        request.method === "GET"
-      ) {
-        const interval =
-          url.searchParams.get("interval") || "15m";
+      if (path === "/api/candles" && request.method === "GET") {
+        const interval = url.searchParams.get("interval") || "15m";
+        const range = url.searchParams.get("range") || "5d";
 
-        const range =
-          url.searchParams.get("range") || "5d";
-
-        return json(
-          await getCandles(interval, range)
-        );
+        return json(await getCandles(interval, range));
       }
 
-      if (
-        path === "/api/analyze" &&
-        request.method === "GET"
-      ) {
-        const interval =
-          url.searchParams.get("interval") || "15m";
-
-        const range =
-          url.searchParams.get("range") || "5d";
+      if (path === "/api/analyze" && request.method === "GET") {
+        const interval = url.searchParams.get("interval") || "15m";
+        const range = url.searchParams.get("range") || "5d";
 
         const [spot, candles] = await Promise.all([
           getSpot(),
-          getCandles(interval, range),
+          getCandles(interval, range)
         ]);
 
-        return json(
-          calculateAnalysis(
-            candles,
-            spot,
-            interval,
-            range
-          )
-        );
+        return json(calculateAnalysis(candles, spot, interval, range));
       }
 
-      if (
-        path === "/api/ai" &&
-        request.method === "POST"
-      ) {
+      // ---------------- GEMINI AI ----------------
+
+      if (path === "/api/ai" && request.method === "POST") {
         return await handleAI(request, env);
+      }
+
+      // ---------------- MT5 PAIRING ----------------
+
+      if (path === "/api/mt5/pair-code" && request.method === "POST") {
+        try {
+          return await createPairCode(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      if (path === "/api/mt5/pair" && request.method === "POST") {
+        try {
+          return await pairMT5Device(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 400);
+        }
+      }
+
+      // ---------------- MT5 DEVICES ----------------
+
+      if (path === "/api/mt5/devices" && request.method === "GET") {
+        try {
+          return await listMT5Devices(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      // ---------------- MT5 HEARTBEAT ----------------
+
+      if (path === "/api/mt5/heartbeat" && request.method === "POST") {
+        try {
+          return await mt5Heartbeat(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      // ---------------- MT5 COMMANDS ----------------
+
+      if (path === "/api/mt5/commands" && request.method === "GET") {
+        try {
+          return await mt5GetCommands(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      if (path === "/api/mt5/commands/ack" && request.method === "POST") {
+        try {
+          return await mt5AcknowledgeCommand(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      // ---------------- MT5 REPORTS ----------------
+
+      if (path === "/api/mt5/reports" && request.method === "POST") {
+        try {
+          return await mt5SubmitReport(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      // ---------------- BOT SETTINGS ----------------
+
+      if (path === "/api/bot/settings" && request.method === "GET") {
+        try {
+          return await getBotSettings(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 401);
+        }
+      }
+
+      if (path === "/api/bot/settings" && request.method === "POST") {
+        try {
+          return await updateBotSettings(request, env);
+        } catch (error) {
+          return errorResponse(error.message, 400);
+        }
       }
 
       return errorResponse("Endpoint not found.", 404);
@@ -1568,5 +1836,5 @@ export default {
         500
       );
     }
-  },
+  }
 };
