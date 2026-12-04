@@ -197,9 +197,9 @@ td{font-family:"DM Mono";font-size:10px}
 
   <div class="grid metrics">
     <div class="card">
-      <div class="metric-label">EXTERNAL GOLD SPOT · USD/OZ</div>
+      <div class="metric-label">EXTERNAL GOLD SPOT REFERENCE · USD/OZ</div>
       <div class="metric-value gold-text" id="spotPrice">—</div>
-      <div class="metric-sub" id="spotUpdated">Waiting for XAUS market feed</div>
+      <div class="metric-sub" id="spotUpdated">External reference only · not the Exness execution quote</div>
     </div>
 
     <div class="card">
@@ -230,7 +230,6 @@ td{font-family:"DM Mono";font-size:10px}
         </div>
 
         <div class="chart-controls" id="overviewTimeframes">
-          <button class="tf-btn" data-tf="5m">M5</button>
           <button class="tf-btn active" data-tf="15m">M15</button>
           <button class="tf-btn" data-tf="30m">M30</button>
           <button class="tf-btn" data-tf="1h">H1</button>
@@ -365,9 +364,9 @@ td{font-family:"DM Mono";font-size:10px}
 <section class="page" id="page-technical">
 
   <div class="notice">
-    Technical analysis uses external XAUS price samples aggregated into OHLC candles.
-    These are not guaranteed to match Exness XAUUSDm broker candles.
-    Maximum historical coverage is 48 hours. Volume data is unavailable.
+    Technical analysis uses Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor.
+    M15 is the source timeframe; M30, H1, H4 and D1 are aggregated from those broker candles.
+    M5 is not available from an M15-only feed. External XAUS spot is displayed separately for reference and is not used as the broker candle source.
   </div>
 
   <div class="card">
@@ -380,7 +379,6 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="field">
         <label for="analysisTF">Analysis timeframe</label>
         <select id="analysisTF">
-          <option value="5m">M5 · 5 Minutes</option>
           <option value="15m" selected>M15 · 15 Minutes</option>
           <option value="30m">M30 · 30 Minutes</option>
           <option value="1h">H1 · 1 Hour</option>
@@ -393,7 +391,7 @@ td{font-family:"DM Mono";font-size:10px}
         <label for="candleRange">Historical candle range</label>
         <select id="candleRange">
           <option value="1d">1 Day</option>
-          <option value="2d" selected>2 Days · Maximum available</option>
+          <option value="2d" selected>2 Days</option>
         </select>
       </div>
     </div>
@@ -833,7 +831,6 @@ let priceLines = [];
 let historyRows = [];
 
 const TF_MIN = {
-  "5m":5,
   "15m":15,
   "30m":30,
   "1h":60,
@@ -1180,7 +1177,9 @@ function normalizeCandles(payload){
   return source.map(candle=>{
     const rawTime =
       candle.time??
-      candle.timestamp;
+      candle.timestamp??
+      candle.candle_time??
+      candle.candleTime;
 
     const seconds =
       typeof rawTime==="number"
@@ -1210,7 +1209,15 @@ function normalizeCandles(payload){
 async function loadCandles(tf=currentTF){
   const range=$("candleRange").value||"2d";
 
-  const data=await getJSON(
+  // Clear the previous chart first so failed requests cannot leave old candles looking current.
+  latestCandles=[];
+  latestCandlePayload=null;
+  if(candleSeries)candleSeries.setData([]);
+  if(ema20Series)ema20Series.setData([]);
+  if(ema50Series)ema50Series.setData([]);
+
+  // Candle history is private user data and requires the Firebase ID token.
+  const data=await authenticatedRequest(
     `/api/candles?interval=${encodeURIComponent(tf)}&range=${encodeURIComponent(range)}`
   );
 
@@ -1238,11 +1245,17 @@ async function loadCandles(tf=currentTF){
     `${tf.toUpperCase()} · ${candles.length} aggregated candles`
   );
 
-  const source=data.source||"XAUS";
+  const source=data.source||data.provider||"MT5 Exness XAUUSDm";
+  const construction=data.candleConstruction||data.construction||"Broker M15 candles and higher-timeframe aggregation";
+  const count=data.count??candles.length;
+  const coverage=num(data.effectiveCoverageHours);
+  const volumeNote=data.volumeAvailable===true||data.tickVolumeAvailable===true
+    ?"MT5 tick volume supplied"
+    :"Tick-volume display not supplied by this chart";
 
   setText(
     "chartSource",
-    `Source: ${source} · ${data.candleConstruction||"Observed price samples aggregated into OHLC"} · Maximum coverage: 48 hours · Volume unavailable`
+    `Source: ${source} · ${construction} · ${count} candles · ${coverage!==null?coverage.toFixed(1)+" hours covered":"coverage reported by Worker"} · ${volumeNote}`
   );
 
   updateMarketStatus();
@@ -1421,23 +1434,21 @@ async function loadSpot(){
 
   setText(
     "spotUpdated",
-    `${data.source||"XAUS"} · ${timestamp?new Date(timestamp).toLocaleString():"Timestamp unavailable"} · ${stale?"STALE":"Current provider response"}`
+    `${data.source||"External provider"} reference · ${timestamp?new Date(timestamp).toLocaleString():"Timestamp unavailable"} · ${stale?"STALE":"Provider response"} · Not Exness broker quote`
   );
 
   return data;
 }
 
-/* WORKER HEALTH */
+/* WORKER HEALTH: PUBLIC SERVICE STATUS ONLY */
 async function loadHealth(){
   const health=await getJSON("/api/health");
 
   if(health.success===false){
-    throw new Error("Worker health check failed.");
+    throw new Error(health.error||"Worker health check failed.");
   }
 
   latestHealth=health;
-  latestBrokerDetails=health.brokerDetails||null;
-
   const backendOnline=health.status==="online";
 
   setConnection(
@@ -1445,135 +1456,87 @@ async function loadHealth(){
     backendOnline?"Backend online":"Backend unavailable"
   );
 
-  updateBrokerUI(health);
-
   return health;
 }
 
-/* BROKER HEALTH DISPLAY */
-function updateBrokerUI(health){
-  const broker=health.brokerDetails||{};
+/* AUTHENTICATED MT5 DIAGNOSTICS */
+async function loadDiagnostics(){
+  const result=await authenticatedRequest("/api/diagnostics");
 
-  const connected=
-    health.brokerConnection===true&&
-    broker.brokerConnection===true;
+  if(result.success===false){
+    throw new Error(result.error||"MT5 diagnostics request failed.");
+  }
 
+  // Support the Worker response wrappers while keeping the source authenticated.
+  const broker=
+    result.brokerDetails||
+    result.diagnostics?.brokerDetails||
+    result.diagnostics||
+    result.device||
+    result.broker||
+    result;
+
+  latestBrokerDetails=broker;
+  updateBrokerUI({brokerDetails:broker,brokerSymbol:result.brokerSymbol});
+  return result;
+}
+
+function updateBrokerUnavailable(reason="Authenticated MT5 diagnostics are unavailable."){
+  latestBrokerDetails=null;
+  setText("brokerConnectionValue","UNKNOWN");
+  $("brokerConnectionValue").className="metric-value";
+  setText("brokerConnectionSub",reason);
+  setText("brokerModeValue","Unknown");
+  setText("brokerModeSub","Account mode not confirmed");
+  setText("brokerBalanceValue","—");
+  setText("brokerEquityValue","—");
+  setText("brokerSymbolValue","XAUUSDm");
+  setText("brokerBidValue","—");
+  setText("brokerAskValue","—");
+  setText("brokerQuoteFresh","Not confirmed");
+  setText("brokerHeartbeat","Not received");
+  setText("brokerDeviceName","No diagnostic data");
+  setText("brokerHealthNote",reason);
+  setText("settingsBrokerStatus","UNKNOWN");
+  setText("settingsBrokerMode","Unknown");
+  setText("settingsHeartbeatAge","Unknown");
+  setMT5Status("MT5 status unknown",false);
+}
+
+/* BROKER HEALTH DISPLAY: DATA COMES FROM /api/diagnostics */
+function updateBrokerUI(payload){
+  const broker=payload.brokerDetails||{};
+
+  const connected=broker.brokerConnection===true;
   const quoteFresh=broker.quoteFresh===true;
   const heartbeatFresh=broker.heartbeatFresh===true;
-
-  setText(
-    "brokerConnectionValue",
-    connected?"CONNECTED":"DISCONNECTED"
-  );
-
-  $("brokerConnectionValue").className=
-    "metric-value "+(connected?"green":"red");
-
-  setText(
-    "brokerConnectionSub",
-    connected
-      ?"MT5 telemetry received"
-      :"No confirmed live broker connection"
-  );
-
   const mode=broker.accountTradeMode||"Unknown";
 
+  setText("brokerConnectionValue",connected?"CONNECTED":"DISCONNECTED");
+  $("brokerConnectionValue").className="metric-value "+(connected?"green":"red");
+  setText("brokerConnectionSub",connected?"Authenticated MT5 telemetry received":"No confirmed live broker connection");
   setText("brokerModeValue",mode);
-  setText(
-    "brokerModeSub",
-    mode==="DEMO"
-      ?"Exness demo account"
-      :mode==="REAL"
-        ?"Exness real account"
-        :"Account mode not confirmed"
-  );
+  setText("brokerModeSub",mode==="DEMO"?"Exness demo account":mode==="REAL"?"Exness real account":"Account mode not confirmed");
+  setText("brokerBalanceValue",broker.accountBalance!==undefined?"$"+fmt(broker.accountBalance):"—");
+  setText("brokerEquityValue",broker.accountEquity!==undefined?"$"+fmt(broker.accountEquity):"—");
+  setText("brokerSymbolValue",broker.symbol||payload.brokerSymbol||"XAUUSDm");
+  setText("brokerBidValue",broker.bid!==undefined?fmt(broker.bid,3):"—");
+  setText("brokerAskValue",broker.ask!==undefined?fmt(broker.ask,3):"—");
+  setText("brokerQuoteFresh",quoteFresh?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`:"Not fresh");
+  setText("brokerHeartbeat",broker.lastSeen||"Not received");
+  setText("brokerDeviceName",broker.deviceName||"No device");
 
-  setText(
-    "brokerBalanceValue",
-    broker.accountBalance!==undefined
-      ?"$"+fmt(broker.accountBalance)
-      :"—"
-  );
-
-  setText(
-    "brokerEquityValue",
-    broker.accountEquity!==undefined
-      ?"$"+fmt(broker.accountEquity)
-      :"—"
-  );
-
-  setText(
-    "brokerSymbolValue",
-    broker.symbol||health.brokerSymbol||"XAUUSDm"
-  );
-
-  setText(
-    "brokerBidValue",
-    broker.bid!==undefined?fmt(broker.bid,3):"—"
-  );
-
-  setText(
-    "brokerAskValue",
-    broker.ask!==undefined?fmt(broker.ask,3):"—"
-  );
-
-  setText(
-    "brokerQuoteFresh",
-    quoteFresh
-      ?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`
-      :"Not fresh"
-  );
-
-  setText(
-    "brokerHeartbeat",
-    broker.lastSeen||"Not received"
-  );
-
-  setText(
-    "brokerDeviceName",
-    broker.deviceName||"No device"
-  );
-
-  const noteParts=[];
-
-  noteParts.push(
-    connected
-      ?"Broker telemetry is connected."
-      :"Broker connection is not currently confirmed."
-  );
-
-  noteParts.push(
-    quoteFresh
-      ?"Broker quote is fresh."
-      :"Broker quote is not confirmed fresh."
-  );
-
-  noteParts.push(
-    heartbeatFresh
-      ?"MT5 heartbeat is fresh."
-      :"MT5 heartbeat is not confirmed fresh."
-  );
-
-  setText("brokerHealthNote",noteParts.join(" "));
-
-  setText(
-    "settingsBrokerStatus",
-    connected?"CONNECTED":"DISCONNECTED"
-  );
-
+  const notes=[];
+  notes.push(connected?"Broker telemetry is connected.":"Broker connection is not currently confirmed.");
+  notes.push(quoteFresh?"Broker quote is fresh.":"Broker quote is not confirmed fresh.");
+  notes.push(heartbeatFresh?"MT5 heartbeat is fresh.":"MT5 heartbeat is not confirmed fresh.");
+  setText("brokerHealthNote",notes.join(" "));
+  setText("settingsBrokerStatus",connected?"CONNECTED":"DISCONNECTED");
   setText("settingsBrokerMode",mode);
-
-  setText(
-    "settingsHeartbeatAge",
-    ageText(broker.lastSeenAgeSeconds)
-  );
+  setText("settingsHeartbeatAge",ageText(broker.lastSeenAgeSeconds));
 
   const mt5Connected=connected&&heartbeatFresh&&quoteFresh;
-
-  setMT5Status(
-    mt5Connected?"MT5 connected":connected?"Telemetry connected":"Not connected",
-    mt5Connected
-  );
+  setMT5Status(mt5Connected?"MT5 connected":connected?"Telemetry connected":"Not connected",mt5Connected);
 }
 
 /* MARKET REFRESH */
@@ -1581,28 +1544,31 @@ async function refreshMarket(){
   const healthResult=await loadHealth();
 
   const results=await Promise.allSettled([
+    loadDiagnostics(),
     loadSpot(),
     loadCandles(currentTF)
   ]);
 
-  const spotResult=results[0];
-  const candleResult=results[1];
+  const diagnosticsResult=results[0];
+  const spotResult=results[1];
+  const candleResult=results[2];
+
+  if(diagnosticsResult.status==="rejected"){
+    updateBrokerUnavailable("MT5 diagnostics failed: "+diagnosticsResult.reason.message);
+  }
 
   if(spotResult.status==="rejected"){
-    setText("spotUpdated",spotResult.reason.message);
+    setText("spotUpdated","External reference unavailable: "+spotResult.reason.message);
   }
 
   if(candleResult.status==="rejected"){
-    setText("chartSource","Candle request failed: "+candleResult.reason.message);
-  }
-
-  if(
-    spotResult.status==="rejected"&&
-    candleResult.status==="rejected"
-  ){
-    throw new Error(
-      "Worker is online, but both external spot and candle requests failed."
-    );
+    latestCandles=[];
+    latestCandlePayload=null;
+    if(candleSeries)candleSeries.setData([]);
+    if(ema20Series)ema20Series.setData([]);
+    if(ema50Series)ema50Series.setData([]);
+    setText("chartSource","Authenticated MT5 candle request failed: "+candleResult.reason.message);
+    throw new Error("Broker candle data could not be loaded. Analysis was not refreshed to avoid using old candles. "+candleResult.reason.message);
   }
 
   return healthResult;
@@ -2549,11 +2515,8 @@ async function loadMT5Devices(){
   container.textContent="Loading registered MT5 devices...";
 
   try{
-    /*
-      Use health first for actual connection status.
-      A registered device alone does not prove that MT5 is online.
-    */
-    const health=await loadHealth();
+    // Refresh authenticated diagnostics before showing device connection state.
+    await loadDiagnostics();
 
     const result=await authenticatedRequest(
       "/api/mt5/devices"
@@ -2580,7 +2543,7 @@ async function loadMT5Devices(){
 
     container.innerHTML="";
 
-    const broker=health.brokerDetails||{};
+    const broker=latestBrokerDetails||{};
 
     devices.forEach(device=>{
       const card=document.createElement("div");
@@ -2598,7 +2561,7 @@ async function loadMT5Devices(){
         "Device ID: "+(device.device_id||device.deviceId||"Not supplied");
 
       const isCurrentDevice=
-        (device.device_id||device.deviceId)===broker.deviceId;
+        (device.device_id||device.deviceId)===(broker.deviceId||broker.device_id);
 
       const connected=
         isCurrentDevice&&
@@ -2626,7 +2589,7 @@ async function loadMT5Devices(){
       account.textContent=
         isCurrentDevice
           ?`Account mode: ${broker.accountTradeMode||"Unknown"}`
-          :"Account mode: Not confirmed by current health response";
+          :"Account mode: Not confirmed by current authenticated diagnostics";
 
       card.append(
         name,
