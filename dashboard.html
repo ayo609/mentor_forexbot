@@ -1,0 +1,2800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080d18">
+<title>mentor_forexbot | Gold Intelligence Terminal</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
+
+<style>
+:root{--bg:#080d18;--panel:#101827;--panel2:#131e30;--border:#233149;--text:#edf2fa;--muted:#8290a6;--gold:#e9b949;--green:#20c58b;--red:#f05d68;--radius:14px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif;min-height:100vh}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{display:flex;min-height:100vh}
+.sidebar{width:245px;background:#0b1220;border-right:1px solid var(--border);padding:23px 15px;position:fixed;inset:0 auto 0 0;z-index:20;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:11px;padding:0 10px 28px}
+.brand-mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#f6d783,#b77b1b);display:grid;place-items:center;color:#17120a;font-weight:900;font-size:20px}
+.brand h2{font-size:16px;letter-spacing:-.5px}
+.brand small{display:block;color:var(--muted);font-size:10px;margin-top:3px;letter-spacing:1.5px}
+.nav-label{font-size:10px;color:#65738a;letter-spacing:1.5px;font-weight:700;padding:16px 11px 9px}
+.nav-btn{border:0;background:transparent;color:#9eabc0;width:100%;text-align:left;padding:12px 13px;border-radius:9px;display:flex;align-items:center;gap:12px;font-size:13px;margin:2px 0;transition:.2s}
+.nav-btn:hover,.nav-btn.active{background:#1a2639;color:var(--gold)}
+.nav-btn.active{box-shadow:inset 3px 0 var(--gold)}
+.nav-icon{width:18px;text-align:center;font-size:16px}
+.sidebar-bottom{margin-top:auto;border-top:1px solid var(--border);padding:16px 9px 0}
+.user-mini{font-size:12px;overflow:hidden}
+.user-mini strong{display:block;overflow:hidden;text-overflow:ellipsis}
+.user-mini span{color:var(--muted);font-size:11px}
+.main{margin-left:245px;width:calc(100% - 245px);padding:25px 30px 50px;max-width:1800px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:25px}
+.topbar h1{font-size:22px;letter-spacing:-.7px}
+.topbar p{font-size:12px;color:var(--muted);margin-top:5px}
+.top-actions{display:flex;align-items:center;gap:10px}
+.status{display:flex;align-items:center;gap:7px;border:1px solid var(--border);padding:9px 12px;border-radius:30px;color:var(--muted);font-size:11px}
+.dot{width:7px;height:7px;background:var(--red);border-radius:50%}
+.dot.online{background:var(--green);box-shadow:0 0 9px var(--green)}
+.btn{border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:10px 14px;border-radius:9px;font-size:12px;font-weight:600}
+.btn:hover{border-color:var(--gold);color:var(--gold)}
+.btn.gold{background:var(--gold);color:#16120a;border-color:var(--gold)}
+.btn.gold:hover{color:#16120a;filter:brightness(1.08)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn:focus-visible,.nav-btn:focus-visible,.tf-btn:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.page{display:none}
+.page.active{display:block}
+.section-title{font-size:14px;font-weight:700;margin:24px 0 13px}
+.grid{display:grid;gap:14px}
+.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:17px;min-width:0}
+.metric-label{color:var(--muted);font-size:11px;margin-bottom:11px}
+.metric-value{font-family:"DM Mono",monospace;font-size:22px;font-weight:500;letter-spacing:-.8px;overflow-wrap:anywhere}
+.metric-sub{font-size:10px;color:var(--muted);margin-top:8px}
+.gold-text{color:var(--gold)}
+.green{color:var(--green)!important}
+.red{color:var(--red)!important}
+.muted{color:var(--muted)}
+.flash-up{animation:fu .8s}
+.flash-down{animation:fd .8s}
+@keyframes fu{from{color:var(--green);text-shadow:0 0 12px var(--green)}}
+@keyframes fd{from{color:var(--red);text-shadow:0 0 12px var(--red)}}
+.chart-layout{grid-template-columns:minmax(0,1.8fr) minmax(260px,.8fr);margin-top:15px}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:15px}
+.card-head h3{font-size:13px}
+.card-head small{font-size:10px;color:var(--muted)}
+.chart-controls{display:flex;gap:5px;flex-wrap:wrap}
+.tf-btn{border:1px solid var(--border);background:transparent;color:var(--muted);padding:6px 9px;border-radius:6px;font-size:10px}
+.tf-btn.active{background:#332b1c;color:var(--gold);border-color:#66512b}
+#chart{height:340px;width:100%}
+.chart-note{font-size:10px;color:var(--muted);margin-top:10px;line-height:1.6}
+.legend{display:flex;gap:14px;font-size:10px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.signal-card{display:flex;flex-direction:column;gap:13px}
+.signal-main{padding:17px;border-radius:11px;background:#182437;text-align:center}
+.signal-main strong{font-size:27px;letter-spacing:1px}
+.signal-main small{display:block;color:var(--muted);font-size:10px;margin-top:5px}
+.signal-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.signal-cell{background:#0b1422;border:1px solid var(--border);border-radius:8px;padding:11px}
+.signal-cell span{font-size:10px;color:var(--muted);display:block;margin-bottom:7px}
+.signal-cell strong{font-family:"DM Mono";font-size:13px;overflow-wrap:anywhere}
+.reason{font-size:11px;color:#b5c0d0;line-height:1.6}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap}
+.btn-row .btn{flex:1}
+.two-col{grid-template-columns:repeat(2,minmax(0,1fr))}
+.three-col{grid-template-columns:repeat(3,minmax(0,1fr))}
+.data-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);font-size:11px}
+.data-row:last-child{border-bottom:0}
+.data-row span:first-child{color:var(--muted)}
+.data-row strong{font-family:"DM Mono";font-weight:500;text-align:right;overflow-wrap:anywhere}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.field label{display:block;color:var(--muted);font-size:11px;margin-bottom:7px}
+.field input,.field select{width:100%;background:#0a1321;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:11px;font-size:12px}
+.field.full{grid-column:1/-1}
+.help{font-size:10px;color:var(--muted);line-height:1.6;margin-top:10px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:600px}
+th,td{text-align:left;padding:13px 10px;border-bottom:1px solid var(--border);font-size:11px;white-space:nowrap}
+th{color:var(--muted);font-weight:600}
+td{font-family:"DM Mono";font-size:10px}
+.empty{text-align:center;padding:30px 10px;color:var(--muted);font-size:12px}
+.ai-output{white-space:pre-wrap;color:#c5d0df;font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+.notice{border:1px solid #5c4825;background:#241e13;color:#e6c77f;padding:12px;border-radius:9px;font-size:11px;line-height:1.6;margin-bottom:15px}
+.error-notice{border-color:#63313a;background:#24151b;color:#ffabb2}
+.success-notice{border-color:#205744;background:#10251f;color:#8de3c2}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:10px;padding:5px 9px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+.chip.on{color:var(--green);border-color:#205744;background:#10251f}
+.mobile-menu{display:none}
+.footer-note{font-size:10px;color:var(--muted);line-height:1.7;margin-top:25px}
+.device-card{background:#0b1422;border:1px solid var(--border);border-radius:9px;padding:13px;margin-top:10px}
+.device-card strong{font-size:12px}
+.device-status{display:inline-block;margin-top:7px;font-size:10px;padding:5px 8px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+.device-status.online{color:var(--green);border-color:#205744;background:#10251f}
+.device-status.offline{color:var(--red);border-color:#63313a;background:#24151b}
+.pair-code{font-family:"DM Mono",monospace;font-size:18px;letter-spacing:2px}
+@media(max-width:1100px){
+.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chart-layout{grid-template-columns:1fr}
+}
+@media(max-width:760px){
+.sidebar{transform:translateX(-100%);transition:.25s;width:250px}
+.sidebar.open{transform:translateX(0)}
+.main{margin:0;width:100%;padding:18px 14px 40px}
+.mobile-menu{display:inline-block}
+.topbar h1{font-size:18px}
+.top-actions .status{display:none}
+.two-col,.three-col{grid-template-columns:1fr}
+#chart{height:290px}
+}
+@media(max-width:420px){
+.metrics{grid-template-columns:1fr 1fr;gap:8px}
+.metric-value{font-size:17px}
+.card{padding:13px}
+.form-grid{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+*{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+
+<body>
+<div class="app">
+
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-mark">M</div>
+    <div><h2>mentor_forexbot</h2><small>GOLD INTELLIGENCE</small></div>
+  </div>
+
+  <div class="nav-label">TRADING TERMINAL</div>
+  <button class="nav-btn active" data-page="overview"><span class="nav-icon">▦</span>Overview</button>
+  <button class="nav-btn" data-page="technical"><span class="nav-icon">⌁</span>Technical Analysis</button>
+  <button class="nav-btn" data-page="intelligence"><span class="nav-icon">✧</span>AI Intelligence</button>
+  <button class="nav-btn" data-page="risk"><span class="nav-icon">◈</span>Risk Management</button>
+  <button class="nav-btn" data-page="history"><span class="nav-icon">◷</span>Signal History</button>
+
+  <div class="nav-label">ACCOUNT</div>
+  <button class="nav-btn" data-page="settings"><span class="nav-icon">⚙</span>Settings</button>
+
+  <div class="sidebar-bottom">
+    <div class="user-mini">
+      <strong id="userName">Loading account...</strong>
+      <span id="userEmail">Checking authentication</span>
+    </div>
+    <button class="nav-btn" id="logoutBtn" style="margin-top:12px;color:#f07880">↪ Sign out</button>
+  </div>
+</aside>
+
+<main class="main">
+<header class="topbar">
+  <div style="display:flex;align-items:center;gap:12px">
+    <button class="btn mobile-menu" id="menuBtn" aria-label="Open menu">☰</button>
+    <div>
+      <h1 id="pageTitle">Gold Market Overview</h1>
+      <p>Gold-only market intelligence terminal · XAUUSDm</p>
+    </div>
+  </div>
+
+  <div class="top-actions">
+    <div class="status">
+      <span class="dot" id="connectionDot"></span>
+      <span id="connectionText">Checking backend</span>
+    </div>
+    <button class="btn" id="refreshBtn">↻ Refresh</button>
+  </div>
+</header>
+
+<div id="globalMessage"></div>
+
+<!-- OVERVIEW -->
+<section class="page active" id="page-overview">
+
+  <div class="grid metrics">
+    <div class="card">
+      <div class="metric-label">EXTERNAL GOLD SPOT · USD/OZ</div>
+      <div class="metric-value gold-text" id="spotPrice">—</div>
+      <div class="metric-sub" id="spotUpdated">Waiting for XAUS market feed</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">MARKET DIRECTION</div>
+      <div class="metric-value" id="marketDirection">—</div>
+      <div class="metric-sub" id="marketDirectionSub">Requires analysis</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">RSI · 14</div>
+      <div class="metric-value" id="rsiValue">—</div>
+      <div class="metric-sub" id="rsiStatus">Requires candle data</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ATR · 14</div>
+      <div class="metric-value" id="atrValue">—</div>
+      <div class="metric-sub">Volatility measurement</div>
+    </div>
+  </div>
+
+  <div class="grid chart-layout">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h3>XAU/USD · Candlestick Chart</h3>
+          <small id="chartSubtitle">Market data not loaded</small>
+        </div>
+
+        <div class="chart-controls" id="overviewTimeframes">
+          <button class="tf-btn" data-tf="5m">M5</button>
+          <button class="tf-btn active" data-tf="15m">M15</button>
+          <button class="tf-btn" data-tf="30m">M30</button>
+          <button class="tf-btn" data-tf="1h">H1</button>
+          <button class="tf-btn" data-tf="4h">H4</button>
+          <button class="tf-btn" data-tf="1d">D1</button>
+        </div>
+      </div>
+
+      <div id="chart"></div>
+
+      <div class="legend">
+        <span><i style="background:#e9b949"></i>EMA 20</span>
+        <span><i style="background:#5c9cff"></i>EMA 50</span>
+        <span>Entry / SL / TP levels are analysis references only</span>
+      </div>
+
+      <div class="chart-note" id="chartSource">
+        Chart source and data quality will appear here.
+      </div>
+    </div>
+
+    <div class="card signal-card">
+      <div class="card-head">
+        <h3>Latest Market Assessment</h3>
+        <small id="signalTime">No analysis yet</small>
+      </div>
+
+      <div class="signal-main">
+        <strong id="signalDirection">WAIT</strong>
+        <small id="signalConfidence">No validated assessment available</small>
+      </div>
+
+      <div class="notice" style="margin:0">
+        REFERENCE ONLY · NO TRADE EXECUTION
+      </div>
+
+      <div class="signal-grid">
+        <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="signalEntry">—</strong></div>
+        <div class="signal-cell"><span>STOP LOSS</span><strong id="signalSL">—</strong></div>
+        <div class="signal-cell"><span>TAKE PROFIT 1</span><strong id="signalTP1">—</strong></div>
+        <div class="signal-cell"><span>TAKE PROFIT 2</span><strong id="signalTP2">—</strong></div>
+      </div>
+
+      <div class="reason" id="signalReason">Run an analysis to receive a market assessment.</div>
+
+      <div class="btn-row">
+        <button class="btn gold" id="runAnalysisBtn">Run Gold Analysis</button>
+        <button class="btn" id="copyPlanBtn" disabled>Copy analysis</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">Market Status</div>
+
+  <div class="grid three-col">
+    <div class="card">
+      <div class="metric-label">CHANGE OVER LOADED CANDLES</div>
+      <div class="metric-value" id="rangeChange">—</div>
+      <div class="metric-sub" id="rangeChangeSub">Range high / low appear here</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">TRADING SESSIONS · UTC</div>
+      <div class="chips" id="sessionChips"></div>
+      <div class="metric-sub" id="marketOpenText">—</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">MARKET DATA FRESHNESS</div>
+      <div class="metric-value" id="freshValue">—</div>
+      <div class="metric-sub" id="freshSub">Waiting for candle data</div>
+    </div>
+  </div>
+
+  <div class="section-title">Exness MT5 Broker Connection</div>
+
+  <div class="grid metrics">
+    <div class="card">
+      <div class="metric-label">BROKER CONNECTION</div>
+      <div class="metric-value" id="brokerConnectionValue">Checking</div>
+      <div class="metric-sub" id="brokerConnectionSub">Reading Worker health</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT MODE</div>
+      <div class="metric-value" id="brokerModeValue">—</div>
+      <div class="metric-sub" id="brokerModeSub">Exness account mode</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT BALANCE</div>
+      <div class="metric-value" id="brokerBalanceValue">—</div>
+      <div class="metric-sub">Reported by MT5 terminal · USD</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT EQUITY</div>
+      <div class="metric-value" id="brokerEquityValue">—</div>
+      <div class="metric-sub">Reported by MT5 terminal · USD</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="grid two-col">
+      <div>
+        <div class="data-row"><span>Broker symbol</span><strong id="brokerSymbolValue">XAUUSDm</strong></div>
+        <div class="data-row"><span>Bid</span><strong id="brokerBidValue">—</strong></div>
+        <div class="data-row"><span>Ask</span><strong id="brokerAskValue">—</strong></div>
+      </div>
+      <div>
+        <div class="data-row"><span>Quote freshness</span><strong id="brokerQuoteFresh">—</strong></div>
+        <div class="data-row"><span>Last heartbeat</span><strong id="brokerHeartbeat">—</strong></div>
+        <div class="data-row"><span>Device</span><strong id="brokerDeviceName">—</strong></div>
+      </div>
+    </div>
+    <p class="help" id="brokerHealthNote">
+      Broker details will appear when the MT5 terminal reports telemetry.
+    </p>
+  </div>
+
+  <div class="section-title">Market Indicators</div>
+
+  <div class="grid three-col">
+    <div class="card"><div class="metric-label">EMA 20</div><div class="metric-value" id="ema20">—</div></div>
+    <div class="card"><div class="metric-label">EMA 50</div><div class="metric-value" id="ema50">—</div></div>
+    <div class="card"><div class="metric-label">RISK / REWARD</div><div class="metric-value" id="riskReward">—</div></div>
+  </div>
+
+</section>
+
+<!-- TECHNICAL -->
+<section class="page" id="page-technical">
+
+  <div class="notice">
+    Technical analysis uses external XAUS price samples aggregated into OHLC candles.
+    These are not guaranteed to match Exness XAUUSDm broker candles.
+    Maximum historical coverage is 48 hours. Volume data is unavailable.
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Technical Analysis</h3>
+      <button class="btn gold" id="runMultiBtn">Analyze Selected Timeframe</button>
+    </div>
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="analysisTF">Analysis timeframe</label>
+        <select id="analysisTF">
+          <option value="5m">M5 · 5 Minutes</option>
+          <option value="15m" selected>M15 · 15 Minutes</option>
+          <option value="30m">M30 · 30 Minutes</option>
+          <option value="1h">H1 · 1 Hour</option>
+          <option value="4h">H4 · 4 Hours</option>
+          <option value="1d">D1 · Daily</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="candleRange">Historical candle range</label>
+        <select id="candleRange">
+          <option value="1d">1 Day</option>
+          <option value="2d" selected>2 Days · Maximum available</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><h3>Indicator Readings</h3><small>Latest calculation</small></div>
+      <div>
+        <div class="data-row"><span>EMA 20</span><strong id="techEMA20">—</strong></div>
+        <div class="data-row"><span>EMA 50</span><strong id="techEMA50">—</strong></div>
+        <div class="data-row"><span>RSI 14</span><strong id="techRSI">—</strong></div>
+        <div class="data-row"><span>ATR 14</span><strong id="techATR">—</strong></div>
+        <div class="data-row"><span>Support</span><strong id="techSupport">—</strong></div>
+        <div class="data-row"><span>Resistance</span><strong id="techResistance">—</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Technical Assessment</h3></div>
+      <div>
+        <div class="data-row"><span>Trend</span><strong id="techTrend">—</strong></div>
+        <div class="data-row"><span>Momentum</span><strong id="techMomentum">—</strong></div>
+        <div class="data-row"><span>Volatility</span><strong id="techVolatility">—</strong></div>
+        <div class="data-row"><span>Signal</span><strong id="techSignal">—</strong></div>
+        <div class="data-row"><span>Trade permission</span><strong class="red">NO_TRADE</strong></div>
+      </div>
+      <p class="help" id="technicalExplanation">Run an analysis to populate the technical assessment.</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:12px">Data Integrity</h3>
+    <div class="data-row"><span>Completed candles</span><strong id="integrityCompleted">—</strong></div>
+    <div class="data-row"><span>Total candles</span><strong id="integrityTotal">—</strong></div>
+    <div class="data-row"><span>Effective coverage</span><strong id="integrityCoverage">—</strong></div>
+    <div class="data-row"><span>Latest sample age</span><strong id="integritySampleAge">—</strong></div>
+    <div class="data-row"><span>Price alignment</span><strong id="integrityAlignment">—</strong></div>
+    <div class="data-row"><span>Data quality score</span><strong id="integrityScore">—</strong></div>
+  </div>
+
+</section>
+
+<!-- AI -->
+<section class="page" id="page-intelligence">
+
+  <div class="notice">
+    AI is an interpretation layer. It receives the selected timeframe and range and performs its own backend analysis.
+    It does not authorize trades or execute orders.
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Gold AI Intelligence</h3>
+      <button class="btn gold" id="runAIBtn">Generate AI Assessment</button>
+    </div>
+
+    <p class="help" style="margin:0 0 15px">
+      The Worker obtains market data, calculates technical analysis and sends the assessment to Gemini.
+    </p>
+
+    <div id="aiOutput" class="ai-output">No AI assessment has been generated yet.</div>
+  </div>
+
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card">
+      <h3 style="font-size:13px;margin-bottom:13px">AI Assessment Details</h3>
+      <div>
+        <div class="data-row"><span>AI model</span><strong id="aiModel">Not assessed</strong></div>
+        <div class="data-row"><span>Fallback used</span><strong id="aiFallback">Not assessed</strong></div>
+        <div class="data-row"><span>Market direction</span><strong id="aiDirection">Not assessed</strong></div>
+        <div class="data-row"><span>Trade permission</span><strong class="red">NO_TRADE</strong></div>
+        <div class="data-row"><span>History saved</span><strong id="aiHistorySaved">Not assessed</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="font-size:13px;margin-bottom:13px">AI Safety Rules</h3>
+      <p class="reason">• No invented market prices or candle values.</p>
+      <p class="reason">• No guaranteed win-rate claims.</p>
+      <p class="reason">• AI confidence is not a measured probability of profit.</p>
+      <p class="reason">• Human review is required before any trading decision.</p>
+      <p class="reason">• The Worker does not authorize trade execution.</p>
+    </div>
+  </div>
+
+</section>
+
+<!-- RISK -->
+<section class="page" id="page-risk">
+
+  <div class="notice">
+    Position sizing is an estimate only. Accurate XAUUSDm monetary risk requires verified Exness contract specifications, tick size, tick value, account currency and conversion rates. Do not rely on an assumed contract size.
+  </div>
+
+  <div class="grid two-col">
+    <div class="card">
+      <div class="card-head"><h3>Position Risk Calculator</h3></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="accountBalance">Account balance (USD)</label>
+          <input type="number" id="accountBalance" min="0" step="0.01" placeholder="Enter balance">
+        </div>
+
+        <div class="field">
+          <label for="riskPercent">Risk per trade (%)</label>
+          <input type="number" id="riskPercent" min="0.01" max="0.5" step="0.01" value="0.25">
+        </div>
+
+        <div class="field">
+          <label for="riskEntry">Entry price</label>
+          <input type="number" id="riskEntry" step="0.01" placeholder="Entry price">
+        </div>
+
+        <div class="field">
+          <label for="riskStop">Stop-loss price</label>
+          <input type="number" id="riskStop" step="0.01" placeholder="Stop-loss price">
+        </div>
+
+        <div class="field full">
+          <label for="contractSize">Contract size (units per lot)</label>
+          <input type="number" id="contractSize" min="0.01" step="0.01" placeholder="Enter verified Exness contract size">
+        </div>
+
+        <div class="field">
+          <label for="minLot">Minimum lot</label>
+          <input type="number" id="minLot" min="0" step="0.001" value="0.01">
+        </div>
+
+        <div class="field">
+          <label for="maxLot">Maximum lot</label>
+          <input type="number" id="maxLot" min="0" step="0.01" value="100">
+        </div>
+
+        <div class="field full">
+          <label for="lotStep">Lot step</label>
+          <input type="number" id="lotStep" min="0.001" step="0.001" value="0.01">
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:15px">
+        <button class="btn gold" id="calculateRiskBtn">Calculate Estimated Risk</button>
+        <button class="btn" id="useSignalBtn">Use latest analysis</button>
+      </div>
+
+      <p class="help">
+        The calculator does not retrieve contract specifications automatically.
+        Verify every input with Exness before using the estimate.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Risk Calculation</h3></div>
+
+      <div>
+        <div class="data-row"><span>Risk amount</span><strong id="riskAmount">—</strong></div>
+        <div class="data-row"><span>Stop distance</span><strong id="riskDistance">—</strong></div>
+        <div class="data-row"><span>Estimated position size</span><strong id="riskLots">—</strong></div>
+        <div class="data-row"><span>Valid lot</span><strong id="riskValidLot">—</strong></div>
+        <div class="data-row"><span>Estimated risk at valid lot</span><strong id="riskActual">—</strong></div>
+        <div class="data-row"><span>Targets at 1R / 2R / 3R</span><strong id="riskTargets">—</strong></div>
+        <div class="data-row"><span>Daily loss threshold</span><strong id="dailyLimit">—</strong></div>
+      </div>
+
+      <div id="riskResult" class="help">
+        Enter your account and trade details to calculate risk.
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <h3>Backend Risk Configuration</h3>
+      <button class="btn" id="reloadRiskSettingsBtn">Reload</button>
+    </div>
+
+    <div>
+      <div class="data-row"><span>Risk per trade</span><strong id="serverRiskPercent">—</strong></div>
+      <div class="data-row"><span>Daily loss limit</span><strong id="serverDailyLimit">—</strong></div>
+      <div class="data-row"><span>Maximum open positions</span><strong id="serverMaxPositions">—</strong></div>
+      <div class="data-row"><span>Minimum risk/reward</span><strong id="serverMinRR">—</strong></div>
+      <div class="data-row"><span>Automation</span><strong class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Execution mode</span><strong class="red">DISABLED</strong></div>
+    </div>
+
+    <div class="form-grid" style="margin-top:15px">
+      <div class="field">
+        <label for="serverRiskInput">Risk per trade (%) · Maximum 0.5</label>
+        <input type="number" id="serverRiskInput" min="0.01" max="0.5" step="0.01" value="0.25">
+      </div>
+
+      <div class="field">
+        <label for="serverDailyInput">Daily loss limit (%) · Maximum 2</label>
+        <input type="number" id="serverDailyInput" min="0.01" max="2" step="0.01" value="1.5">
+      </div>
+
+      <div class="field">
+        <label for="serverRRInput">Minimum risk/reward · Minimum 1.5</label>
+        <input type="number" id="serverRRInput" min="1.5" max="10" step="0.1" value="1.5">
+      </div>
+
+      <div class="field">
+        <label>Maximum open positions</label>
+        <input type="text" value="1 · Fixed by backend" disabled>
+      </div>
+    </div>
+
+    <button class="btn gold" id="saveRiskSettingsBtn" style="margin-top:14px">Save Risk Configuration</button>
+
+    <p class="help">
+      These are stored configuration values only. They do not enforce risk limits at the broker and do not enable automation or trade execution.
+    </p>
+    <div id="riskSettingsMessage" class="help"></div>
+  </div>
+
+</section>
+
+<!-- HISTORY -->
+<section class="page" id="page-history">
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Saved Analysis History</h3>
+      <div class="btn-row">
+        <button class="btn" id="exportCsvBtn">Export CSV</button>
+        <button class="btn" id="reloadHistoryBtn">↻ Reload</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>DATE</th>
+            <th>TIMEFRAME</th>
+            <th>SIGNAL</th>
+            <th>ENTRY</th>
+            <th>STOP LOSS</th>
+            <th>TP1</th>
+            <th>CONFIDENCE</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr><td colspan="7" class="empty">Loading analysis history...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="help">
+    History is retrieved from your existing Cloudflare D1 database through the Worker.
+    These records are analysis snapshots, not verified trading results or a historical win rate.
+  </p>
+
+</section>
+
+<!-- SETTINGS -->
+<section class="page" id="page-settings">
+
+  <div class="grid two-col">
+    <div class="card">
+      <div class="card-head"><h3>Backend Connection</h3></div>
+
+      <div class="field">
+        <label for="apiBase">Cloudflare Worker base URL</label>
+        <input id="apiBase" type="url">
+      </div>
+
+      <button class="btn gold" id="saveApiBtn" style="margin-top:12px">Save Backend URL</button>
+      <button class="btn" id="testApiBtn" style="margin:12px 0 0 7px">Test Connection</button>
+
+      <p class="help">
+        Your deployed Worker URL is already configured. Do not paste private API keys or secrets here.
+      </p>
+
+      <div id="apiTestResult" class="help"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Account Information</h3></div>
+
+      <div>
+        <div class="data-row"><span>Full name</span><strong id="settingsName">—</strong></div>
+        <div class="data-row"><span>Email</span><strong id="settingsEmail">—</strong></div>
+        <div class="data-row"><span>Account status</span><strong id="accountStatus">Checking</strong></div>
+        <div class="data-row"><span>Trading instrument</span><strong>XAUUSDm</strong></div>
+        <div class="data-row"><span>Account currency</span><strong>USD</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <h3>MT5 Device Connection</h3>
+      <span class="chip" id="mt5Status">Checking</span>
+    </div>
+
+    <div class="notice">
+      Your existing Exness MT5 device is checked through the Worker health endpoint.
+      Do not generate another pairing code unless you are intentionally connecting a new device.
+      Pairing does not enable automated trading.
+    </div>
+
+    <div class="data-row"><span>Broker</span><strong>Exness</strong></div>
+    <div class="data-row"><span>Instrument</span><strong>XAUUSDm</strong></div>
+    <div class="data-row"><span>Connection status</span><strong id="settingsBrokerStatus">—</strong></div>
+    <div class="data-row"><span>Account mode</span><strong id="settingsBrokerMode">—</strong></div>
+    <div class="data-row"><span>Last heartbeat age</span><strong id="settingsHeartbeatAge">—</strong></div>
+
+    <div class="btn-row" style="margin-top:15px">
+      <button class="btn" id="refreshDevicesBtn">Refresh MT5 Status</button>
+      <button class="btn" id="generatePairBtn">Pair a New Device</button>
+    </div>
+
+    <div id="pairCodeArea" style="display:none;margin-top:15px">
+      <div class="field">
+        <label for="pairingCodeDisplay">One-time MT5 pairing code</label>
+        <input id="pairingCodeDisplay" class="pair-code" readonly>
+      </div>
+
+      <p class="help" id="pairExpiry"></p>
+      <button class="btn" id="copyPairCodeBtn" style="margin-top:10px">Copy Pairing Code</button>
+    </div>
+
+    <div class="section-title">Registered MT5 Devices</div>
+    <div id="mt5Devices"><p class="help">No device information loaded yet.</p></div>
+
+    <p class="help">
+      Pairing codes expire after approximately 10 minutes. Never share your device token or backend secrets.
+    </p>
+
+    <div id="mt5Message" class="help"></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:10px">Auto-refresh</h3>
+
+    <div class="field">
+      <label for="autoRefresh">Refresh market data automatically</label>
+      <select id="autoRefresh">
+        <option value="0">Off</option>
+        <option value="30">Every 30 seconds</option>
+        <option value="60" selected>Every 60 seconds</option>
+        <option value="120">Every 2 minutes</option>
+        <option value="300">Every 5 minutes</option>
+      </select>
+    </div>
+
+    <p class="help">
+      Refresh pauses while this tab is hidden. Shorter intervals use more Worker and data-provider requests.
+    </p>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:10px">System Configuration</h3>
+    <p class="reason">Frontend: Firebase Authentication</p>
+    <p class="reason">Backend: Cloudflare Workers</p>
+    <p class="reason">Database: Existing Cloudflare D1 database</p>
+    <p class="reason">Market focus: Gold only</p>
+    <p class="reason">External market reference: XAUS</p>
+    <p class="reason">Broker: Exness MT5 · XAUUSDm</p>
+    <p class="reason">AI provider: Gemini</p>
+    <p class="reason">Execution: Disabled</p>
+  </div>
+
+</section>
+
+<div class="footer-note">
+  mentor_forexbot is a market-analysis and decision-support tool.
+  It does not guarantee profitable results or authorize live trade execution.
+  External XAUS reference prices may differ from Exness XAUUSDm quotes.
+  Always verify prices, spread, contract specifications and risk independently.
+</div>
+
+</main>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+/* FIREBASE CONFIGURATION */
+const firebaseConfig = {
+  apiKey: "AIzaSyCazbhHyUvByy3DNgAMQzcQeFWjpV5atEo",
+  authDomain: "forexbot-d5dd6.firebaseapp.com",
+  projectId: "forexbot-d5dd6",
+  storageBucket: "forexbot-d5dd6.firebasestorage.app",
+  messagingSenderId: "659911329216",
+  appId: "1:659911329216:web:e3cfc14e4762d8de357425"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = id => document.getElementById(id);
+
+const DEFAULT_API_BASE =
+  "https://mentor-forexbot.ayindeolamilekan0031.workers.dev";
+
+const store = {
+  get(k,d=""){
+    try{return localStorage.getItem(k)??d}
+    catch{return d}
+  },
+  set(k,v){
+    try{localStorage.setItem(k,v)}
+    catch{}
+  }
+};
+
+let currentUser = null;
+let currentProfile = null;
+
+let apiBase = store.get("mentor_api_base",DEFAULT_API_BASE);
+
+let currentTF = "15m";
+let chart = null;
+let candleSeries = null;
+let ema20Series = null;
+let ema50Series = null;
+
+let latestAnalysis = null;
+let latestCandles = [];
+let latestCandlePayload = null;
+let latestSpot = null;
+let latestHealth = null;
+let latestBrokerDetails = null;
+let latestRiskSettings = null;
+
+let refreshTimer = null;
+let lastPrice = null;
+let lastAnalysisAt = null;
+let priceLines = [];
+let historyRows = [];
+
+const TF_MIN = {
+  "5m":5,
+  "15m":15,
+  "30m":30,
+  "1h":60,
+  "4h":240,
+  "1d":1440
+};
+
+$("apiBase").value = apiBase;
+$("autoRefresh").value = store.get("mentor_auto_refresh","60");
+
+/* NAVIGATION */
+const pageTitles = {
+  overview:"Gold Market Overview",
+  technical:"Technical Analysis",
+  intelligence:"AI Intelligence",
+  risk:"Risk Management",
+  history:"Signal History",
+  settings:"System Settings"
+};
+
+document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
+  button.addEventListener("click",()=>{
+    const page = button.dataset.page;
+
+    document.querySelectorAll(".nav-btn[data-page]")
+      .forEach(b=>b.classList.toggle("active",b===button));
+
+    document.querySelectorAll(".page")
+      .forEach(p=>p.classList.remove("active"));
+
+    $("page-"+page).classList.add("active");
+    $("pageTitle").textContent = pageTitles[page];
+
+    $("sidebar").classList.remove("open");
+
+    if(page==="history")loadHistory();
+    if(page==="settings"&&currentUser)loadMT5Devices();
+    if(page==="risk"&&currentUser)loadRiskSettings();
+
+    if(page==="overview"&&chart){
+      chart.applyOptions({width:$("chart").clientWidth});
+    }
+  });
+});
+
+$("menuBtn").addEventListener("click",()=>{
+  $("sidebar").classList.toggle("open");
+});
+
+/* GENERAL HELPERS */
+function escapeHTML(value){
+  return String(value??"").replace(/[&<>"']/g,c=>({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  }[c]));
+}
+
+function message(text,type="notice"){
+  $("globalMessage").innerHTML =
+    `<div class="${type} notice">${escapeHTML(text)}</div>`;
+}
+
+function clearMessage(){
+  $("globalMessage").innerHTML="";
+}
+
+function setText(id,value){
+  const el=$(id);
+  if(el)el.textContent=value??"—";
+}
+
+function num(value){
+  const n=Number(value);
+  return value!==null&&value!==undefined&&value!==""&&Number.isFinite(n)
+    ?n
+    :null;
+}
+
+function fmt(value,decimals=2){
+  const n=num(value);
+
+  return n!==null
+    ?n.toLocaleString("en-US",{
+        minimumFractionDigits:decimals,
+        maximumFractionDigits:decimals
+      })
+    :"—";
+}
+
+function ageText(seconds){
+  const s=num(seconds);
+
+  if(s===null||s<0)return "Unknown";
+  if(s<60)return `${Math.round(s)} seconds`;
+  if(s<3600)return `${Math.floor(s/60)} minutes`;
+  return `${(s/3600).toFixed(1)} hours`;
+}
+
+function apiURL(path){
+  if(!apiBase){
+    throw new Error("Backend URL is not configured.");
+  }
+
+  return apiBase.replace(/\/+$/,"")+path;
+}
+
+function setConnection(online,label){
+  $("connectionDot").classList.toggle("online",Boolean(online));
+  setText("connectionText",label);
+}
+
+/* WORKER API */
+async function getJSON(path,options={}){
+  const response = await fetch(apiURL(path),{
+    ...options,
+    headers:{
+      "Accept":"application/json",
+      ...(options.headers||{})
+    }
+  });
+
+  const data = await response.json().catch(()=>({}));
+
+  if(!response.ok){
+    throw new Error(
+      data.error||
+      data.message||
+      `Request failed: HTTP ${response.status}`
+    );
+  }
+
+  if(data.error){
+    throw new Error(data.error);
+  }
+
+  return data;
+}
+
+async function authenticatedRequest(path,options={}){
+  if(!currentUser){
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  const token = await currentUser.getIdToken();
+
+  return getJSON(path,{
+    ...options,
+    headers:{
+      ...(options.headers||{}),
+      Authorization:`Bearer ${token}`
+    }
+  });
+}
+
+/* AUTHENTICATION AND PROFILE */
+onAuthStateChanged(auth,async user=>{
+  if(!user){
+    location.replace("login.html");
+    return;
+  }
+
+  currentUser=user;
+
+  try{
+    const profileSnapshot = await getDoc(doc(db,"users",user.uid));
+
+    if(!profileSnapshot.exists()){
+      await signOut(auth);
+      location.replace("login.html");
+      return;
+    }
+
+    currentProfile=profileSnapshot.data();
+
+    if(
+      currentProfile.accountStatus&&
+      currentProfile.accountStatus!=="active"
+    ){
+      await signOut(auth);
+      alert("Your account is not active. Contact the administrator.");
+      location.replace("login.html");
+      return;
+    }
+
+    const name =
+      currentProfile.fullName||
+      user.displayName||
+      "Trader";
+
+    setText("userName",name);
+    setText("userEmail",user.email);
+    setText("settingsName",name);
+    setText("settingsEmail",user.email);
+    setText("accountStatus",currentProfile.accountStatus||"active");
+
+    await initializeChart();
+    await refreshAll();
+    await loadHistory();
+    await loadRiskSettings();
+    await loadMT5Devices();
+
+    scheduleRefresh();
+
+  }catch(error){
+    console.error(error);
+    message(
+      "Unable to initialize your dashboard: "+error.message,
+      "error-notice"
+    );
+  }
+});
+
+$("logoutBtn").addEventListener("click",async()=>{
+  if(refreshTimer)clearInterval(refreshTimer);
+
+  await signOut(auth);
+  location.replace("login.html");
+});
+
+/* AUTO REFRESH */
+function scheduleRefresh(){
+  if(refreshTimer)clearInterval(refreshTimer);
+
+  refreshTimer=null;
+
+  const seconds=Number($("autoRefresh").value);
+
+  if(!seconds)return;
+
+  refreshTimer=setInterval(()=>{
+    if(!document.hidden){
+      refreshMarket().catch(error=>console.error(error));
+    }
+  },seconds*1000);
+}
+
+$("autoRefresh").addEventListener("change",()=>{
+  store.set("mentor_auto_refresh",$("autoRefresh").value);
+  scheduleRefresh();
+});
+
+/* CHART INDICATORS */
+function emaSeries(candles,period){
+  if(candles.length<period)return [];
+
+  const k=2/(period+1);
+
+  let previous =
+    candles.slice(0,period)
+      .reduce((sum,candle)=>sum+candle.close,0)/period;
+
+  const output=[{
+    time:candles[period-1].time,
+    value:previous
+  }];
+
+  for(let i=period;i<candles.length;i++){
+    previous =
+      candles[i].close*k+
+      previous*(1-k);
+
+    output.push({
+      time:candles[i].time,
+      value:previous
+    });
+  }
+
+  return output;
+}
+
+/* CHART INITIALIZATION */
+async function initializeChart(){
+  if(!window.LightweightCharts){
+    throw new Error("Chart library failed to load.");
+  }
+
+  const container=$("chart");
+
+  chart=LightweightCharts.createChart(container,{
+    width:container.clientWidth,
+    height:340,
+    layout:{
+      background:{color:"#101827"},
+      textColor:"#8290a6"
+    },
+    grid:{
+      vertLines:{color:"#1c293b"},
+      horzLines:{color:"#1c293b"}
+    },
+    rightPriceScale:{borderColor:"#26354a"},
+    timeScale:{
+      borderColor:"#26354a",
+      timeVisible:true,
+      secondsVisible:false
+    },
+    crosshair:{
+      mode:LightweightCharts.CrosshairMode.Normal
+    }
+  });
+
+  candleSeries=chart.addCandlestickSeries({
+    upColor:"#20c58b",
+    downColor:"#f05d68",
+    borderUpColor:"#20c58b",
+    borderDownColor:"#f05d68",
+    wickUpColor:"#20c58b",
+    wickDownColor:"#f05d68"
+  });
+
+  ema20Series=chart.addLineSeries({
+    color:"#e9b949",
+    lineWidth:1,
+    priceLineVisible:false,
+    lastValueVisible:false
+  });
+
+  ema50Series=chart.addLineSeries({
+    color:"#5c9cff",
+    lineWidth:1,
+    priceLineVisible:false,
+    lastValueVisible:false
+  });
+
+  if(window.ResizeObserver){
+    new ResizeObserver(()=>{
+      if(chart){
+        chart.applyOptions({
+          width:container.clientWidth
+        });
+      }
+    }).observe(container);
+  }
+}
+
+/* CANDLE NORMALIZATION */
+function normalizeCandles(payload){
+  const source=Array.isArray(payload)
+    ?payload
+    :payload?.candles||[];
+
+  return source.map(candle=>{
+    const rawTime =
+      candle.time??
+      candle.timestamp;
+
+    const seconds =
+      typeof rawTime==="number"
+        ?(rawTime>1e12?Math.floor(rawTime/1000):rawTime)
+        :Math.floor(new Date(rawTime).getTime()/1000);
+
+    return {
+      time:seconds,
+      open:Number(candle.open),
+      high:Number(candle.high),
+      low:Number(candle.low),
+      close:Number(candle.close)
+    };
+
+  }).filter(candle=>
+    Number.isFinite(candle.time)&&
+    [candle.open,candle.high,candle.low,candle.close]
+      .every(Number.isFinite)
+  )
+  .sort((a,b)=>a.time-b.time)
+  .filter((candle,index,array)=>
+    index===0||candle.time!==array[index-1].time
+  );
+}
+
+/* CANDLE REQUEST */
+async function loadCandles(tf=currentTF){
+  const range=$("candleRange").value||"2d";
+
+  const data=await getJSON(
+    `/api/candles?interval=${encodeURIComponent(tf)}&range=${encodeURIComponent(range)}`
+  );
+
+  if(data.success===false){
+    throw new Error(data.error||"Candle request failed.");
+  }
+
+  const candles=normalizeCandles(data);
+
+  if(candles.length<2){
+    throw new Error("The market provider returned insufficient valid candle data.");
+  }
+
+  latestCandles=candles;
+  latestCandlePayload=data;
+
+  candleSeries.setData(candles);
+  ema20Series.setData(emaSeries(candles,20));
+  ema50Series.setData(emaSeries(candles,50));
+
+  chart.timeScale().fitContent();
+
+  setText(
+    "chartSubtitle",
+    `${tf.toUpperCase()} · ${candles.length} aggregated candles`
+  );
+
+  const source=data.source||"XAUS";
+
+  setText(
+    "chartSource",
+    `Source: ${source} · ${data.candleConstruction||"Observed price samples aggregated into OHLC"} · Maximum coverage: 48 hours · Volume unavailable`
+  );
+
+  updateMarketStatus();
+  updateDataIntegrity(data);
+
+  return candles;
+}
+
+/* CHART LEVELS */
+function drawLevels(analysis){
+  priceLines.forEach(line=>{
+    candleSeries.removePriceLine(line);
+  });
+
+  priceLines=[];
+
+  if(
+    analysis.tradePermission==="NO_TRADE"||
+    analysis.signal==="WAIT"
+  ){
+    return;
+  }
+
+  const levels=[
+    ["Entry reference",analysis.entry,"#e9b949"],
+    ["SL reference",analysis.stopLoss,"#f05d68"],
+    ["TP1 reference",analysis.takeProfit1,"#20c58b"],
+    ["TP2 reference",analysis.takeProfit2,"#20c58b"]
+  ];
+
+  levels.forEach(([title,value,color])=>{
+    const price=num(value);
+
+    if(price!==null){
+      priceLines.push(
+        candleSeries.createPriceLine({
+          price,
+          color,
+          lineWidth:1,
+          lineStyle:2,
+          axisLabelVisible:true,
+          title
+        })
+      );
+    }
+  });
+}
+
+/* MARKET SESSIONS */
+function sessionsNow(now=new Date()){
+  const hour=now.getUTCHours()+now.getUTCMinutes()/60;
+
+  return [
+    ["Sydney",hour>=22||hour<7],
+    ["Tokyo",hour<9],
+    ["London",hour>=7&&hour<16],
+    ["New York",hour>=12&&hour<21]
+  ];
+}
+
+function marketLikelyOpen(now=new Date()){
+  const day=now.getUTCDay();
+  const hour=now.getUTCHours();
+
+  if(day===6)return false;
+  if(day===5&&hour>=22)return false;
+  if(day===0&&hour<22)return false;
+
+  return true;
+}
+
+function updateMarketStatus(){
+  const now=new Date();
+
+  $("sessionChips").innerHTML=sessionsNow(now)
+    .map(([name,active])=>
+      `<span class="chip ${active?"on":""}">${name}</span>`
+    )
+    .join("");
+
+  const marketOpen=marketLikelyOpen(now);
+
+  setText(
+    "marketOpenText",
+    marketOpen
+      ?"Gold market is likely open · Approximate UTC schedule"
+      :"Weekend closure likely in effect · Approximate UTC schedule"
+  );
+
+  if(!latestCandles.length)return;
+
+  const first=latestCandles[0];
+  const last=latestCandles[latestCandles.length-1];
+
+  const change=last.close-first.open;
+  const percent=first.open!==0?change/first.open*100:0;
+
+  const highs=latestCandles.map(candle=>candle.high);
+  const lows=latestCandles.map(candle=>candle.low);
+
+  const high=Math.max(...highs);
+  const low=Math.min(...lows);
+
+  $("rangeChange").className=
+    "metric-value "+(change>=0?"green":"red");
+
+  setText(
+    "rangeChange",
+    `${change>=0?"+":""}${fmt(change)} (${change>=0?"+":""}${fmt(percent)}%)`
+  );
+
+  setText(
+    "rangeChangeSub",
+    `High ${fmt(high)} · Low ${fmt(low)}`
+  );
+
+  const ageMinutes=(now.getTime()/1000-last.time)/60;
+  const limitMinutes=TF_MIN[currentTF]*3+5;
+
+  const stale=marketOpen&&
+    currentTF!=="1d"&&
+    ageMinutes>limitMinutes;
+
+  $("freshValue").className=
+    "metric-value "+(stale?"red":marketOpen?"green":"");
+
+  setText(
+    "freshValue",
+    !marketOpen?"Market closed":stale?"Potentially stale":"Recent candle"
+  );
+
+  setText(
+    "freshSub",
+    `Last candle ${ageText(ageMinutes*60)} ago`+
+    (stale?" · Check feed freshness":"")
+  );
+}
+
+setInterval(()=>{
+  updateMarketStatus();
+  updateSignalAge();
+},15000);
+
+updateMarketStatus();
+
+/* EXTERNAL SPOT PRICE */
+async function loadSpot(){
+  const data=await getJSON("/api/spot");
+
+  const price=num(data.price);
+
+  if(price===null){
+    throw new Error("XAUS spot endpoint did not return a valid price.");
+  }
+
+  latestSpot=data;
+
+  const priceElement=$("spotPrice");
+
+  setText("spotPrice",fmt(price,2));
+
+  if(lastPrice!==null&&price!==lastPrice){
+    priceElement.classList.remove("flash-up","flash-down");
+    void priceElement.offsetWidth;
+
+    priceElement.classList.add(
+      price>lastPrice?"flash-up":"flash-down"
+    );
+  }
+
+  lastPrice=price;
+
+  const timestamp=data.timestamp||data.updatedAt;
+
+  const stale=Boolean(data.stale);
+
+  setText(
+    "spotUpdated",
+    `${data.source||"XAUS"} · ${timestamp?new Date(timestamp).toLocaleString():"Timestamp unavailable"} · ${stale?"STALE":"Current provider response"}`
+  );
+
+  return data;
+}
+
+/* WORKER HEALTH */
+async function loadHealth(){
+  const health=await getJSON("/api/health");
+
+  if(health.success===false){
+    throw new Error("Worker health check failed.");
+  }
+
+  latestHealth=health;
+  latestBrokerDetails=health.brokerDetails||null;
+
+  const backendOnline=health.status==="online";
+
+  setConnection(
+    backendOnline,
+    backendOnline?"Backend online":"Backend unavailable"
+  );
+
+  updateBrokerUI(health);
+
+  return health;
+}
+
+/* BROKER HEALTH DISPLAY */
+function updateBrokerUI(health){
+  const broker=health.brokerDetails||{};
+
+  const connected=
+    health.brokerConnection===true&&
+    broker.brokerConnection===true;
+
+  const quoteFresh=broker.quoteFresh===true;
+  const heartbeatFresh=broker.heartbeatFresh===true;
+
+  setText(
+    "brokerConnectionValue",
+    connected?"CONNECTED":"DISCONNECTED"
+  );
+
+  $("brokerConnectionValue").className=
+    "metric-value "+(connected?"green":"red");
+
+  setText(
+    "brokerConnectionSub",
+    connected
+      ?"MT5 telemetry received"
+      :"No confirmed live broker connection"
+  );
+
+  const mode=broker.accountTradeMode||"Unknown";
+
+  setText("brokerModeValue",mode);
+  setText(
+    "brokerModeSub",
+    mode==="DEMO"
+      ?"Exness demo account"
+      :mode==="REAL"
+        ?"Exness real account"
+        :"Account mode not confirmed"
+  );
+
+  setText(
+    "brokerBalanceValue",
+    broker.accountBalance!==undefined
+      ?"$"+fmt(broker.accountBalance)
+      :"—"
+  );
+
+  setText(
+    "brokerEquityValue",
+    broker.accountEquity!==undefined
+      ?"$"+fmt(broker.accountEquity)
+      :"—"
+  );
+
+  setText(
+    "brokerSymbolValue",
+    broker.symbol||health.brokerSymbol||"XAUUSDm"
+  );
+
+  setText(
+    "brokerBidValue",
+    broker.bid!==undefined?fmt(broker.bid,3):"—"
+  );
+
+  setText(
+    "brokerAskValue",
+    broker.ask!==undefined?fmt(broker.ask,3):"—"
+  );
+
+  setText(
+    "brokerQuoteFresh",
+    quoteFresh
+      ?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`
+      :"Not fresh"
+  );
+
+  setText(
+    "brokerHeartbeat",
+    broker.lastSeen||"Not received"
+  );
+
+  setText(
+    "brokerDeviceName",
+    broker.deviceName||"No device"
+  );
+
+  const noteParts=[];
+
+  noteParts.push(
+    connected
+      ?"Broker telemetry is connected."
+      :"Broker connection is not currently confirmed."
+  );
+
+  noteParts.push(
+    quoteFresh
+      ?"Broker quote is fresh."
+      :"Broker quote is not confirmed fresh."
+  );
+
+  noteParts.push(
+    heartbeatFresh
+      ?"MT5 heartbeat is fresh."
+      :"MT5 heartbeat is not confirmed fresh."
+  );
+
+  setText("brokerHealthNote",noteParts.join(" "));
+
+  setText(
+    "settingsBrokerStatus",
+    connected?"CONNECTED":"DISCONNECTED"
+  );
+
+  setText("settingsBrokerMode",mode);
+
+  setText(
+    "settingsHeartbeatAge",
+    ageText(broker.lastSeenAgeSeconds)
+  );
+
+  const mt5Connected=connected&&heartbeatFresh&&quoteFresh;
+
+  setMT5Status(
+    mt5Connected?"MT5 connected":connected?"Telemetry connected":"Not connected",
+    mt5Connected
+  );
+}
+
+/* MARKET REFRESH */
+async function refreshMarket(){
+  const healthResult=await loadHealth();
+
+  const results=await Promise.allSettled([
+    loadSpot(),
+    loadCandles(currentTF)
+  ]);
+
+  const spotResult=results[0];
+  const candleResult=results[1];
+
+  if(spotResult.status==="rejected"){
+    setText("spotUpdated",spotResult.reason.message);
+  }
+
+  if(candleResult.status==="rejected"){
+    setText("chartSource","Candle request failed: "+candleResult.reason.message);
+  }
+
+  if(
+    spotResult.status==="rejected"&&
+    candleResult.status==="rejected"
+  ){
+    throw new Error(
+      "Worker is online, but both external spot and candle requests failed."
+    );
+  }
+
+  return healthResult;
+}
+
+async function refreshAll(){
+  clearMessage();
+
+  try{
+    await refreshMarket();
+
+    if(latestCandles.length){
+      await runAnalysis(false);
+    }
+
+  }catch(error){
+    console.error(error);
+    message(error.message,"error-notice");
+  }
+}
+
+/* DATA INTEGRITY */
+function updateDataIntegrity(data){
+  const coverage=num(data.effectiveCoverageHours);
+  const latestAge=num(data.latestSampleAgeSeconds);
+
+  setText(
+    "integrityTotal",
+    data.count??latestCandles.length
+  );
+
+  setText(
+    "integrityCoverage",
+    coverage!==null?`${coverage.toFixed(2)} hours`:"—"
+  );
+
+  setText(
+    "integritySampleAge",
+    latestAge!==null?ageText(latestAge):"—"
+  );
+
+  setText(
+    "integrityCompleted",
+    data.lastCompletedCandleTime
+      ?"Available"
+      :"See analysis"
+  );
+
+  setText(
+    "integrityAlignment",
+    data.dataState||"Not supplied"
+  );
+}
+
+/* TIMEFRAME CONTROLS */
+document.querySelectorAll("[data-tf]").forEach(button=>{
+  button.addEventListener("click",async()=>{
+    currentTF=button.dataset.tf;
+
+    document.querySelectorAll("[data-tf]").forEach(item=>{
+      item.classList.toggle("active",item===button);
+    });
+
+    $("analysisTF").value=currentTF;
+
+    try{
+      await loadCandles(currentTF);
+      await runAnalysis(false);
+    }catch(error){
+      message(error.message,"error-notice");
+    }
+  });
+});
+
+$("analysisTF").addEventListener("change",async()=>{
+  currentTF=$("analysisTF").value;
+
+  document.querySelectorAll("[data-tf]").forEach(button=>{
+    button.classList.toggle(
+      "active",
+      button.dataset.tf===currentTF
+    );
+  });
+
+  try{
+    await loadCandles(currentTF);
+  }catch(error){
+    message(error.message,"error-notice");
+  }
+});
+
+$("candleRange").addEventListener("change",async()=>{
+  try{
+    await loadCandles(currentTF);
+  }catch(error){
+    message(error.message,"error-notice");
+  }
+});
+
+/* ANALYSIS RESPONSE NORMALIZATION */
+function extractAnalysis(data){
+  const source=data.analysis||data.result||data;
+
+  const analysis={
+    ...source,
+
+    signal:String(
+      source.signal||
+      source.action||
+      source.direction||
+      "WAIT"
+    ).toUpperCase(),
+
+    entry:
+      source.entry??
+      source.entryPrice??
+      source.entry_zone?.mid,
+
+    stopLoss:
+      source.stopLoss??
+      source.stop_loss??
+      source.sl,
+
+    takeProfit1:
+      source.takeProfit1??
+      source.tp1??
+      source.take_profit_1,
+
+    takeProfit2:
+      source.takeProfit2??
+      source.tp2??
+      source.take_profit_2,
+
+    takeProfit3:
+      source.takeProfit3??
+      source.tp3??
+      source.take_profit_3,
+
+    confidence:
+      source.confidence??
+      source.dataQualityScore,
+
+    indicators:
+      source.indicators||{},
+
+    reasons:
+      source.reasons||
+      source.reason||
+      [],
+
+    tradePermission:
+      source.tradePermission||
+      data.tradePermission||
+      "NO_TRADE"
+  };
+
+  return analysis;
+}
+
+/* ANALYSIS AGE */
+function updateSignalAge(){
+  if(!lastAnalysisAt)return;
+
+  const minutes=Math.floor(
+    (Date.now()-lastAnalysisAt.getTime())/60000
+  );
+
+  const old=minutes>TF_MIN[currentTF]*2;
+
+  $("signalTime").className=old?"red":"";
+
+  setText(
+    "signalTime",
+    `${lastAnalysisAt.toLocaleTimeString()} · ${
+      minutes<1?"just now":minutes+" min ago"
+    }${old?" · may be outdated":""}`
+  );
+}
+
+/* UPDATE ANALYSIS DISPLAY */
+function updateAnalysisUI(analysis,data={}){
+  latestAnalysis=analysis;
+  lastAnalysisAt=new Date();
+
+  const bullish=analysis.signal==="BUY";
+  const bearish=analysis.signal==="SELL";
+
+  const color=bullish?"green":bearish?"red":"";
+
+  $("signalDirection").className=color;
+  setText("signalDirection",analysis.signal);
+
+  const confidence=num(analysis.confidence);
+
+  setText(
+    "signalConfidence",
+    confidence!==null
+      ?`Data / confidence score: ${confidence} · Not a win probability`
+      :"Confidence score not supplied"
+  );
+
+  setText("signalEntry",fmt(analysis.entry));
+  setText("signalSL",fmt(analysis.stopLoss));
+  setText("signalTP1",fmt(analysis.takeProfit1));
+  setText("signalTP2",fmt(analysis.takeProfit2));
+
+  updateSignalAge();
+
+  const reasons=Array.isArray(analysis.reasons)
+    ?analysis.reasons.join(" · ")
+    :String(analysis.reasons||"No explanation returned.");
+
+  setText("signalReason",reasons);
+
+  const indicators=analysis.indicators||{};
+
+  const rsi=indicators.rsi14;
+  const atr=indicators.atr14;
+  const ema20=indicators.ema20;
+  const ema50=indicators.ema50;
+
+  setText("rsiValue",rsi!==undefined?fmt(rsi):"—");
+
+  setText(
+    "rsiStatus",
+    rsi!==undefined
+      ?(
+        Number(rsi)>70
+          ?"Potentially overbought"
+          :Number(rsi)<30
+            ?"Potentially oversold"
+            :"Neutral RSI zone"
+      )
+      :"Not returned"
+  );
+
+  setText("atrValue",atr!==undefined?fmt(atr):"—");
+  setText("ema20",fmt(ema20));
+  setText("ema50",fmt(ema50));
+
+  setText("techEMA20",fmt(ema20));
+  setText("techEMA50",fmt(ema50));
+  setText("techRSI",rsi!==undefined?fmt(rsi):"—");
+  setText("techATR",atr!==undefined?fmt(atr):"—");
+  setText("techSupport",fmt(indicators.support));
+  setText("techResistance",fmt(indicators.resistance));
+
+  setText(
+    "techTrend",
+    analysis.trend||"Not supplied"
+  );
+
+  setText(
+    "techMomentum",
+    analysis.momentum||"Not supplied"
+  );
+
+  setText(
+    "techVolatility",
+    analysis.volatility||"Not supplied"
+  );
+
+  setText("techSignal",analysis.signal);
+
+  setText(
+    "technicalExplanation",
+    analysis.reason||
+    reasons
+  );
+
+  setText(
+    "marketDirection",
+    analysis.trend||analysis.signal
+  );
+
+  setText(
+    "marketDirectionSub",
+    `Analysis timeframe: ${analysis.timeframe||currentTF}`
+  );
+
+  setText(
+    "riskReward",
+    analysis.riskReward||analysis.risk_reward||"Not supplied"
+  );
+
+  $("techSignal").className=color;
+
+  $("copyPlanBtn").disabled=!(
+    (bullish||bearish)&&
+    num(analysis.entry)!==null&&
+    num(analysis.stopLoss)!==null
+  );
+
+  if(candleSeries){
+    drawLevels(analysis);
+  }
+
+  const integrity=analysis.dataIntegrity||{};
+
+  setText(
+    "integrityCompleted",
+    integrity.completedCandleCount??"—"
+  );
+
+  setText(
+    "integrityTotal",
+    integrity.totalCandleCount??"—"
+  );
+
+  setText(
+    "integrityCoverage",
+    integrity.coverageHours!==undefined
+      ?`${Number(integrity.coverageHours).toFixed(2)} hours`
+      :"—"
+  );
+
+  setText(
+    "integritySampleAge",
+    integrity.latestSampleAgeSeconds!==undefined
+      ?ageText(integrity.latestSampleAgeSeconds)
+      :"—"
+  );
+
+  setText(
+    "integrityAlignment",
+    integrity.priceAlignment??"Not supplied"
+  );
+
+  setText(
+    "integrityScore",
+    analysis.dataQualityScore!==undefined
+      ?String(analysis.dataQualityScore)
+      :"—"
+  );
+}
+
+/* RUN TECHNICAL ANALYSIS */
+async function runAnalysis(){
+  const timeframe=$("analysisTF").value||currentTF;
+  const range=$("candleRange").value||"2d";
+
+  const data=await authenticatedRequest(
+    `/api/analyze?interval=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
+  );
+
+  const analysis=extractAnalysis(data);
+
+  if(!["BUY","SELL","WAIT"].includes(analysis.signal)){
+    throw new Error("Analysis engine returned an invalid signal.");
+  }
+
+  updateAnalysisUI(analysis,data);
+
+  return data;
+}
+
+$("runAnalysisBtn").addEventListener("click",async()=>{
+  const button=$("runAnalysisBtn");
+
+  button.disabled=true;
+
+  try{
+    await runAnalysis();
+
+    message(
+      "Analysis completed. The Worker has handled the authenticated history request.",
+      "success-notice"
+    );
+
+    await loadHistory();
+
+  }catch(error){
+    message(error.message,"error-notice");
+  }finally{
+    button.disabled=false;
+  }
+});
+
+$("runMultiBtn").addEventListener("click",async()=>{
+  const button=$("runMultiBtn");
+
+  button.disabled=true;
+
+  try{
+    currentTF=$("analysisTF").value;
+
+    await loadCandles(currentTF);
+    await runAnalysis();
+    await loadHistory();
+
+    message(
+      `${currentTF.toUpperCase()} analysis completed.`,
+      "success-notice"
+    );
+
+  }catch(error){
+    message(error.message,"error-notice");
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* COPY ANALYSIS */
+$("copyPlanBtn").addEventListener("click",async()=>{
+  const analysis=latestAnalysis;
+
+  if(!analysis)return;
+
+  const text=[
+    `XAUUSDm ${analysis.signal} · ${$("analysisTF").value.toUpperCase()}`,
+    `Entry reference: ${fmt(analysis.entry)}`,
+    `Stop loss reference: ${fmt(analysis.stopLoss)}`,
+    `TP1 reference: ${fmt(analysis.takeProfit1)}`,
+    `TP2 reference: ${fmt(analysis.takeProfit2)}`,
+    `Generated: ${lastAnalysisAt?.toLocaleString()||"Unknown"}`,
+    "REFERENCE ONLY · NO TRADE EXECUTION AUTHORIZED"
+  ].join("\n");
+
+  try{
+    await navigator.clipboard.writeText(text);
+    message("Analysis references copied.","success-notice");
+  }catch{
+    message("Copy failed. Your browser blocked clipboard access.","error-notice");
+  }
+});
+
+/* GEMINI AI */
+$("runAIBtn").addEventListener("click",async()=>{
+  const button=$("runAIBtn");
+
+  button.disabled=true;
+
+  $("aiOutput").textContent=
+    "Requesting a fresh AI assessment from the Worker...";
+
+  try{
+    if(!currentUser){
+      throw new Error("You must be signed in.");
+    }
+
+    const interval=$("analysisTF").value||currentTF;
+    const range=$("candleRange").value||"2d";
+
+    /*
+      Worker contract:
+      POST /api/ai
+      JSON body: { interval, range }
+      Firebase Bearer token required.
+    */
+    const data=await authenticatedRequest("/api/ai",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        interval,
+        range
+      })
+    });
+
+    if(!data.success){
+      throw new Error(data.error||"AI request was not successful.");
+    }
+
+    const result=data.analysis;
+
+    if(!result){
+      throw new Error("AI endpoint returned no assessment.");
+    }
+
+    $("aiOutput").textContent=
+      typeof result==="string"
+        ?result
+        :JSON.stringify(result,null,2);
+
+    setText("aiModel",data.model||"Not supplied");
+    setText("aiFallback",data.fallbackUsed?"Yes":"No");
+
+    setText(
+      "aiDirection",
+      data.technicalAnalysis?.signal||
+      data.technicalAnalysis?.action||
+      "See assessment"
+    );
+
+    setText(
+      "aiHistorySaved",
+      data.historySaved?"Yes":"No"
+    );
+
+    if(data.historySaved){
+      await loadHistory();
+    }
+
+  }catch(error){
+    $("aiOutput").textContent=
+      "AI assessment unavailable: "+error.message;
+
+    setText("aiModel","Unavailable");
+
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* RISK CALCULATOR */
+function stepDecimals(step){
+  const value=String(step);
+
+  return value.includes(".")
+    ?value.split(".")[1].length
+    :0;
+}
+
+$("calculateRiskBtn").addEventListener("click",()=>{
+  const balance=Number($("accountBalance").value);
+  const riskPercent=Number($("riskPercent").value);
+  const entry=Number($("riskEntry").value);
+  const stop=Number($("riskStop").value);
+  const contract=Number($("contractSize").value);
+
+  const minLot=Number($("minLot").value)||0;
+  const maxLot=Number($("maxLot").value)||Infinity;
+  const step=Number($("lotStep").value)||0.01;
+
+  const output=$("riskResult");
+
+  if(!(
+    balance>0&&
+    riskPercent>0&&
+    riskPercent<=0.5&&
+    entry>0&&
+    stop>0&&
+    contract>0&&
+    step>0
+  )){
+    output.textContent=
+      "Enter valid values. Risk must be greater than 0 and no more than 0.5%.";
+    return;
+  }
+
+  const distance=Math.abs(entry-stop);
+
+  if(distance===0){
+    output.textContent=
+      "Entry and stop-loss cannot be the same price.";
+    return;
+  }
+
+  const riskMoney=balance*(riskPercent/100);
+
+  /*
+    This is a simplified estimate.
+    It is not a broker tick-value calculation.
+  */
+  const estimatedRiskPerLot=distance*contract;
+  const rawLots=riskMoney/estimatedRiskPerLot;
+
+  let validLot=
+    Math.floor(rawLots/step+1e-9)*step;
+
+  validLot=Math.min(validLot,maxLot);
+
+  validLot=Number(
+    validLot.toFixed(stepDecimals(step))
+  );
+
+  setText("riskAmount",`$${fmt(riskMoney)}`);
+  setText("riskDistance",fmt(distance));
+  setText("riskLots",fmt(rawLots,4));
+
+  const dailyLimitPercent=
+    num(latestRiskSettings?.daily_loss_limit_percent)??1.5;
+
+  setText(
+    "dailyLimit",
+    `$${fmt(balance*(dailyLimitPercent/100))}`
+  );
+
+  const direction=entry>stop?1:-1;
+
+  setText(
+    "riskTargets",
+    [1,2,3]
+      .map(multiplier=>
+        fmt(entry+direction*distance*multiplier)
+      )
+      .join(" / ")
+  );
+
+  if(validLot<minLot||validLot<=0){
+    setText("riskValidLot","Rejected");
+    setText("riskActual","—");
+
+    output.textContent=
+      `The minimum permitted lot may exceed your risk budget. `+
+      `Estimated risk at minimum lot: $${fmt(minLot*estimatedRiskPerLot)}. `+
+      `Do not force a position size above your risk limit.`;
+
+    return;
+  }
+
+  const actualRisk=validLot*estimatedRiskPerLot;
+
+  setText("riskValidLot",`${validLot} lots`);
+
+  setText(
+    "riskActual",
+    `$${fmt(actualRisk)} (${fmt(actualRisk/balance*100)}%)`
+  );
+
+  output.textContent=
+    "Simplified estimate only. This calculation excludes spread, commission, swaps, tick-value conversion and broker-specific rounding. Confirm the monetary risk using Exness contract specifications.";
+});
+
+$("useSignalBtn").addEventListener("click",()=>{
+  const analysis=latestAnalysis;
+
+  const entry=analysis?num(analysis.entry):null;
+  const stop=analysis?num(analysis.stopLoss):null;
+
+  if(
+    !analysis||
+    entry===null||
+    stop===null||
+    analysis.signal==="WAIT"
+  ){
+    $("riskResult").textContent=
+      "No BUY or SELL assessment with entry and stop references is available.";
+    return;
+  }
+
+  $("riskEntry").value=entry;
+  $("riskStop").value=stop;
+
+  $("riskResult").textContent=
+    "Analysis levels filled. Enter your balance and verified contract size to calculate an estimate.";
+});
+
+/* BACKEND RISK SETTINGS */
+async function loadRiskSettings(){
+  if(!currentUser)return;
+
+  try{
+    const result=await authenticatedRequest("/api/bot/settings");
+
+    if(!result.success){
+      throw new Error(result.error||"Unable to load risk settings.");
+    }
+
+    const settings=result.settings||{};
+
+    latestRiskSettings=settings;
+
+    const risk=num(settings.risk_percent)??0.25;
+    const daily=num(settings.daily_loss_limit_percent)??1.5;
+    const positions=num(settings.max_open_positions)??1;
+    const rr=num(settings.minimum_risk_reward)??1.5;
+
+    setText("serverRiskPercent",`${risk}%`);
+    setText("serverDailyLimit",`${daily}%`);
+    setText("serverMaxPositions",String(positions));
+    setText("serverMinRR",`1:${rr}`);
+
+    $("serverRiskInput").value=risk;
+    $("serverDailyInput").value=daily;
+    $("serverRRInput").value=rr;
+
+    $("riskPercent").value=risk;
+
+  }catch(error){
+    console.error("Risk settings:",error);
+    $("riskSettingsMessage").textContent=
+      "Unable to load backend risk settings: "+error.message;
+  }
+}
+
+$("reloadRiskSettingsBtn").addEventListener("click",loadRiskSettings);
+
+$("saveRiskSettingsBtn").addEventListener("click",async()=>{
+  const button=$("saveRiskSettingsBtn");
+
+  button.disabled=true;
+
+  try{
+    const risk=Number($("serverRiskInput").value);
+    const daily=Number($("serverDailyInput").value);
+    const rr=Number($("serverRRInput").value);
+
+    if(!(risk>0&&risk<=0.5)){
+      throw new Error("Risk per trade must be greater than 0 and no more than 0.5%.");
+    }
+
+    if(!(daily>0&&daily<=2)){
+      throw new Error("Daily loss limit must be greater than 0 and no more than 2%.");
+    }
+
+    if(!(rr>=1.5&&rr<=10)){
+      throw new Error("Minimum risk/reward must be between 1.5 and 10.");
+    }
+
+    const result=await authenticatedRequest("/api/bot/settings",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        risk_percent:risk,
+        daily_loss_limit_percent:daily,
+        max_open_positions:1,
+        minimum_risk_reward:rr
+      })
+    });
+
+    if(!result.success){
+      throw new Error(result.error||"Settings were not saved.");
+    }
+
+    $("riskSettingsMessage").textContent=
+      "Risk configuration saved. Automation and execution remain disabled.";
+
+    await loadRiskSettings();
+
+  }catch(error){
+    $("riskSettingsMessage").textContent=
+      "Could not save settings: "+error.message;
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* D1 ANALYSIS HISTORY */
+async function loadHistory(){
+  if(!currentUser)return;
+
+  $("historyBody").innerHTML=
+    '<tr><td colspan="7" class="empty">Loading D1 analysis history...</td></tr>';
+
+  try{
+    /*
+      Analysis history is retrieved from the existing Worker D1 database.
+      No Firestore analysis collection is used.
+    */
+    const result=await authenticatedRequest(
+      "/api/analysis/history?limit=50"
+    );
+
+    if(!result.success){
+      throw new Error(result.error||"History request failed.");
+    }
+
+    const history=Array.isArray(result.history)
+      ?result.history
+      :[];
+
+    historyRows=[];
+
+    if(history.length===0){
+      $("historyBody").innerHTML=
+        '<tr><td colspan="7" class="empty">No saved analyses yet. Run a Gold analysis first.</td></tr>';
+      return;
+    }
+
+    $("historyBody").innerHTML="";
+
+    history.forEach(item=>{
+      const analysis=item.analysis||{};
+
+      const dateValue=item.createdAt;
+      const date=new Date(dateValue);
+
+      const dateText=Number.isNaN(date.getTime())
+        ?"Date unavailable"
+        :date.toLocaleString();
+
+      const signal=
+        item.signal||
+        analysis.signal||
+        analysis.action||
+        "—";
+
+      const timeframe=
+        item.timeframe||
+        analysis.timeframe||
+        "—";
+
+      const entry=
+        analysis.entry??
+        analysis.entryPrice;
+
+      const stopLoss=
+        analysis.stopLoss??
+        analysis.stop_loss;
+
+      const tp1=
+        analysis.takeProfit1??
+        analysis.tp1;
+
+      const confidence=
+        analysis.confidence??
+        analysis.dataQualityScore;
+
+      const values=[
+        dateText,
+        timeframe,
+        signal,
+        fmt(entry),
+        fmt(stopLoss),
+        fmt(tp1),
+        confidence!==undefined&&confidence!==null
+          ?String(confidence)
+          :"—"
+      ];
+
+      historyRows.push(values);
+
+      const row=document.createElement("tr");
+
+      values.forEach((value,index)=>{
+        const cell=document.createElement("td");
+
+        cell.textContent=value;
+
+        if(index===2){
+          cell.className=
+            value==="BUY"
+              ?"green"
+              :value==="SELL"
+                ?"red"
+                :"";
+        }
+
+        row.appendChild(cell);
+      });
+
+      $("historyBody").appendChild(row);
+    });
+
+  }catch(error){
+    console.error("History request:",error);
+
+    $("historyBody").innerHTML=
+      `<tr><td colspan="7" class="empty">Unable to load D1 history: ${escapeHTML(error.message)}</td></tr>`;
+  }
+}
+
+$("reloadHistoryBtn").addEventListener("click",loadHistory);
+
+/* EXPORT HISTORY */
+$("exportCsvBtn").addEventListener("click",()=>{
+  if(!historyRows.length){
+    message("No history to export yet.","error-notice");
+    return;
+  }
+
+  const headers=[
+    "Date",
+    "Timeframe",
+    "Signal",
+    "Entry",
+    "Stop loss",
+    "TP1",
+    "Confidence"
+  ];
+
+  const csv=[headers,...historyRows]
+    .map(row=>
+      row.map(value=>
+        `"${String(value).replace(/"/g,'""')}"`
+      ).join(",")
+    )
+    .join("\n");
+
+  const url=URL.createObjectURL(
+    new Blob([csv],{type:"text/csv"})
+  );
+
+  const link=document.createElement("a");
+
+  link.href=url;
+  link.download="mentor_forexbot_analysis_history.csv";
+  link.click();
+
+  URL.revokeObjectURL(url);
+});
+
+/* BACKEND URL SETTINGS */
+$("saveApiBtn").addEventListener("click",()=>{
+  const value=$("apiBase").value.trim().replace(/\/+$/,"");
+
+  if(!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(value)){
+    $("apiTestResult").textContent=
+      "Enter a valid HTTPS Worker URL.";
+    return;
+  }
+
+  apiBase=value;
+
+  store.set("mentor_api_base",apiBase);
+
+  $("apiTestResult").textContent=
+    "Backend URL saved in this browser.";
+});
+
+$("testApiBtn").addEventListener("click",async()=>{
+  $("apiTestResult").textContent=
+    "Testing Worker health...";
+
+  try{
+    const health=await loadHealth();
+
+    $("apiTestResult").textContent=
+      `Worker online · Project: ${health.project} · D1: ${health.d1Configured?"Configured":"Not configured"} · Gemini: ${health.aiConfigured?"Configured":"Not configured"} · Execution: Disabled`;
+
+  }catch(error){
+    $("apiTestResult").textContent=
+      "Connection test failed: "+error.message;
+
+    setConnection(false,"Backend unavailable");
+  }
+});
+
+/* MT5 DEVICE STATUS */
+function showMT5Message(text,success=false){
+  const element=$("mt5Message");
+
+  element.textContent=text;
+  element.className=success?"help green":"help red";
+}
+
+function setMT5Status(text,online=false){
+  const element=$("mt5Status");
+
+  element.textContent=text;
+  element.className=online?"chip on":"chip";
+}
+
+/* MT5 DEVICE LIST */
+async function loadMT5Devices(){
+  if(!currentUser)return;
+
+  const container=$("mt5Devices");
+
+  container.textContent="Loading registered MT5 devices...";
+
+  try{
+    /*
+      Use health first for actual connection status.
+      A registered device alone does not prove that MT5 is online.
+    */
+    const health=await loadHealth();
+
+    const result=await authenticatedRequest(
+      "/api/mt5/devices"
+    );
+
+    if(!result.success){
+      throw new Error(result.error||"Device-list request failed.");
+    }
+
+    const devices=Array.isArray(result.devices)
+      ?result.devices
+      :[];
+
+    if(devices.length===0){
+      container.innerHTML=
+        '<p class="help">No registered MT5 device records were returned.</p>';
+
+      showMT5Message(
+        "No registered device record was returned."
+      );
+
+      return;
+    }
+
+    container.innerHTML="";
+
+    const broker=health.brokerDetails||{};
+
+    devices.forEach(device=>{
+      const card=document.createElement("div");
+      card.className="device-card";
+
+      const name=document.createElement("strong");
+      name.textContent=
+        device.device_name||
+        device.deviceName||
+        "MT5 Desktop";
+
+      const deviceId=document.createElement("p");
+      deviceId.className="help";
+      deviceId.textContent=
+        "Device ID: "+(device.device_id||device.deviceId||"Not supplied");
+
+      const isCurrentDevice=
+        (device.device_id||device.deviceId)===broker.deviceId;
+
+      const connected=
+        isCurrentDevice&&
+        broker.brokerConnection===true&&
+        broker.heartbeatFresh===true&&
+        broker.quoteFresh===true;
+
+      const status=document.createElement("div");
+      status.className=
+        "device-status "+(connected?"online":"offline");
+
+      status.textContent=connected
+        ?"Connected · fresh broker telemetry"
+        :"Registered · connection not confirmed";
+
+      const details=document.createElement("p");
+      details.className="help";
+
+      details.textContent=
+        `Broker: ${device.broker||"Exness"} · Symbol: ${device.symbol||"XAUUSDm"}`;
+
+      const account=document.createElement("p");
+      account.className="help";
+
+      account.textContent=
+        isCurrentDevice
+          ?`Account mode: ${broker.accountTradeMode||"Unknown"}`
+          :"Account mode: Not confirmed by current health response";
+
+      card.append(
+        name,
+        status,
+        deviceId,
+        details,
+        account
+      );
+
+      container.appendChild(card);
+    });
+
+    showMT5Message(
+      "Device records loaded. The dashboard uses Worker health telemetry to verify the active broker connection.",
+      true
+    );
+
+  }catch(error){
+    console.error("MT5 device-list error:",error);
+
+    container.textContent=
+      "Unable to load devices: "+error.message;
+
+    showMT5Message(
+      "Device request failed: "+error.message
+    );
+  }
+}
+
+/* PAIR A NEW DEVICE */
+async function generateMT5PairCode(){
+  const button=$("generatePairBtn");
+
+  if(
+    latestBrokerDetails?.brokerConnection===true&&
+    latestBrokerDetails?.heartbeatFresh===true
+  ){
+    showMT5Message(
+      "Your existing MT5 device is already connected. You do not need another pairing code."
+    );
+    return;
+  }
+
+  const confirmed=confirm(
+    "Generate a pairing code for a NEW MT5 device? Do not do this if you only want to refresh your existing device."
+  );
+
+  if(!confirmed)return;
+
+  button.disabled=true;
+
+  showMT5Message("Requesting a new one-time pairing code...");
+
+  try{
+    const result=await authenticatedRequest(
+      "/api/mt5/pair-code",
+      {
+        method:"POST",
+        headers:{
+          "Content-Type":"application/json"
+        },
+        body:JSON.stringify({})
+      }
+    );
+
+    if(!result.success||!result.pairingCode){
+      throw new Error(
+        result.error||"The Worker did not return a pairing code."
+      );
+    }
+
+    $("pairingCodeDisplay").value=result.pairingCode;
+    $("pairCodeArea").style.display="block";
+
+    let expiryText="Approximately 10 minutes";
+
+    if(result.expiresAt){
+      const expiryDate=new Date(result.expiresAt);
+
+      if(!Number.isNaN(expiryDate.getTime())){
+        expiryText=expiryDate.toLocaleString();
+      }
+    }
+
+    setText("pairExpiry","Code expires: "+expiryText);
+
+    showMT5Message(
+      "New-device pairing code generated. Keep it private.",
+      true
+    );
+
+  }catch(error){
+    console.error("Pairing-code error:",error);
+
+    showMT5Message(
+      "Could not generate pairing code: "+error.message
+    );
+
+  }finally{
+    button.disabled=false;
+  }
+}
+
+$("generatePairBtn").addEventListener(
+  "click",
+  generateMT5PairCode
+);
+
+$("refreshDevicesBtn").addEventListener(
+  "click",
+  async()=>{
+    await loadMT5Devices();
+  }
+);
+
+$("copyPairCodeBtn").addEventListener("click",async()=>{
+  const code=$("pairingCodeDisplay").value;
+
+  if(!code){
+    showMT5Message("There is no pairing code to copy.");
+    return;
+  }
+
+  try{
+    await navigator.clipboard.writeText(code);
+
+    showMT5Message(
+      "Pairing code copied. Keep it private.",
+      true
+    );
+
+  }catch{
+    $("pairingCodeDisplay").select();
+
+    showMT5Message(
+      "Automatic copying was blocked. The code is selected; copy it manually."
+    );
+  }
+});
+
+/* MAIN REFRESH BUTTON */
+$("refreshBtn").addEventListener("click",async()=>{
+  const button=$("refreshBtn");
+
+  button.disabled=true;
+
+  try{
+    await refreshMarket();
+
+    if(latestCandles.length){
+      await runAnalysis();
+    }
+
+    await loadMT5Devices();
+
+    message(
+      "Worker health, market data and analysis refresh completed.",
+      "success-notice"
+    );
+
+  }catch(error){
+    message(error.message,"error-notice");
+
+  }finally{
+    button.disabled=false;
+  }
+});
+
+</script>
+</body>
+</html>
