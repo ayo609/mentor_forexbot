@@ -825,6 +825,9 @@ let latestBrokerDetails = null;
 let latestRiskSettings = null;
 
 let refreshTimer = null;
+let refreshing = false;
+let candleReq = 0;
+let msgTimer = null;
 let lastPrice = null;
 let lastAnalysisAt = null;
 let priceLines = [];
@@ -894,9 +897,17 @@ function escapeHTML(value){
 function message(text,type="notice"){
   $("globalMessage").innerHTML =
     `<div class="${type} notice">${escapeHTML(text)}</div>`;
+
+  clearTimeout(msgTimer);
+
+  // Success banners clear themselves; errors stay until replaced or cleared.
+  if(type==="success-notice"){
+    msgTimer=setTimeout(clearMessage,6000);
+  }
 }
 
 function clearMessage(){
+  clearTimeout(msgTimer);
   $("globalMessage").innerHTML="";
 }
 
@@ -1063,9 +1074,18 @@ function scheduleRefresh(){
 
   if(!seconds)return;
 
-  refreshTimer=setInterval(()=>{
-    if(!document.hidden){
-      refreshMarket().catch(error=>console.error(error));
+  refreshTimer=setInterval(async()=>{
+    // Skip hidden tabs and never stack overlapping refreshes.
+    if(document.hidden||refreshing||!currentUser)return;
+
+    refreshing=true;
+
+    try{
+      await refreshMarket();
+    }catch(error){
+      console.error(error);
+    }finally{
+      refreshing=false;
     }
   },seconds*1000);
 }
@@ -1073,6 +1093,21 @@ function scheduleRefresh(){
 $("autoRefresh").addEventListener("change",()=>{
   store.set("mentor_auto_refresh",$("autoRefresh").value);
   scheduleRefresh();
+});
+
+// Catch up immediately when the tab becomes visible again.
+document.addEventListener("visibilitychange",async()=>{
+  if(document.hidden||!currentUser||refreshing||!chart)return;
+
+  refreshing=true;
+
+  try{
+    await refreshMarket();
+  }catch(error){
+    console.error(error);
+  }finally{
+    refreshing=false;
+  }
 });
 
 /* CHART INDICATORS */
@@ -1106,6 +1141,9 @@ function emaSeries(candles,period){
 
 /* CHART INITIALIZATION */
 async function initializeChart(){
+  // Auth state can fire more than once; never create a second chart.
+  if(chart)return;
+
   if(!window.LightweightCharts){
     throw new Error("Chart library failed to load.");
   }
@@ -1159,7 +1197,7 @@ async function initializeChart(){
 
   if(window.ResizeObserver){
     new ResizeObserver(()=>{
-      if(chart){
+      if(chart&&container.clientWidth>0){
         chart.applyOptions({
           width:container.clientWidth
         });
@@ -1207,6 +1245,7 @@ function normalizeCandles(payload){
 
 /* CANDLE REQUEST */
 async function loadCandles(tf=currentTF){
+  const myReq=++candleReq;
   const range=$("candleRange").value||"2d";
 
   // Clear the previous chart first so failed requests cannot leave old candles looking current.
@@ -1220,6 +1259,9 @@ async function loadCandles(tf=currentTF){
   const data=await authenticatedRequest(
     `/api/candles?interval=${encodeURIComponent(tf)}&range=${encodeURIComponent(range)}`
   );
+
+  // A newer request started while this one was in flight; discard this result.
+  if(myReq!==candleReq)return latestCandles;
 
   if(data.success===false){
     throw new Error(data.error||"Candle request failed.");
@@ -1517,11 +1559,11 @@ function updateBrokerUI(payload){
   setText("brokerConnectionSub",connected?"Authenticated MT5 telemetry received":"No confirmed live broker connection");
   setText("brokerModeValue",mode);
   setText("brokerModeSub",mode==="DEMO"?"Exness demo account":mode==="REAL"?"Exness real account":"Account mode not confirmed");
-  setText("brokerBalanceValue",broker.accountBalance!==undefined?"$"+fmt(broker.accountBalance):"—");
-  setText("brokerEquityValue",broker.accountEquity!==undefined?"$"+fmt(broker.accountEquity):"—");
+  setText("brokerBalanceValue",num(broker.accountBalance)!==null?"$"+fmt(broker.accountBalance):"—");
+  setText("brokerEquityValue",num(broker.accountEquity)!==null?"$"+fmt(broker.accountEquity):"—");
   setText("brokerSymbolValue",broker.symbol||payload.brokerSymbol||"XAUUSDm");
-  setText("brokerBidValue",broker.bid!==undefined?fmt(broker.bid,3):"—");
-  setText("brokerAskValue",broker.ask!==undefined?fmt(broker.ask,3):"—");
+  setText("brokerBidValue",num(broker.bid)!==null?fmt(broker.bid,3):"—");
+  setText("brokerAskValue",num(broker.ask)!==null?fmt(broker.ask,3):"—");
   setText("brokerQuoteFresh",quoteFresh?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`:"Not fresh");
   setText("brokerHeartbeat",broker.lastSeen||"Not received");
   setText("brokerDeviceName",broker.deviceName||"No device");
@@ -1581,7 +1623,7 @@ async function refreshAll(){
     await refreshMarket();
 
     if(latestCandles.length){
-      await runAnalysis(false);
+      await runAnalysis();
     }
 
   }catch(error){
@@ -1636,7 +1678,7 @@ document.querySelectorAll("[data-tf]").forEach(button=>{
 
     try{
       await loadCandles(currentTF);
-      await runAnalysis(false);
+      await runAnalysis();
     }catch(error){
       message(error.message,"error-notice");
     }
@@ -1866,36 +1908,29 @@ function updateAnalysisUI(analysis,data={}){
     drawLevels(analysis);
   }
 
+  // Only overwrite integrity fields the analysis actually supplies, so values
+  // set from the candle payload are not replaced with placeholders.
   const integrity=analysis.dataIntegrity||{};
 
-  setText(
-    "integrityCompleted",
-    integrity.completedCandleCount??"—"
-  );
+  if(integrity.completedCandleCount!==undefined){
+    setText("integrityCompleted",integrity.completedCandleCount);
+  }
 
-  setText(
-    "integrityTotal",
-    integrity.totalCandleCount??"—"
-  );
+  if(integrity.totalCandleCount!==undefined){
+    setText("integrityTotal",integrity.totalCandleCount);
+  }
 
-  setText(
-    "integrityCoverage",
-    integrity.coverageHours!==undefined
-      ?`${Number(integrity.coverageHours).toFixed(2)} hours`
-      :"—"
-  );
+  if(integrity.coverageHours!==undefined){
+    setText("integrityCoverage",`${Number(integrity.coverageHours).toFixed(2)} hours`);
+  }
 
-  setText(
-    "integritySampleAge",
-    integrity.latestSampleAgeSeconds!==undefined
-      ?ageText(integrity.latestSampleAgeSeconds)
-      :"—"
-  );
+  if(integrity.latestSampleAgeSeconds!==undefined){
+    setText("integritySampleAge",ageText(integrity.latestSampleAgeSeconds));
+  }
 
-  setText(
-    "integrityAlignment",
-    integrity.priceAlignment??"Not supplied"
-  );
+  if(integrity.priceAlignment!==undefined){
+    setText("integrityAlignment",integrity.priceAlignment);
+  }
 
   setText(
     "integrityScore",
@@ -1954,6 +1989,10 @@ $("runMultiBtn").addEventListener("click",async()=>{
 
   try{
     currentTF=$("analysisTF").value;
+
+    document.querySelectorAll("[data-tf]").forEach(item=>{
+      item.classList.toggle("active",item.dataset.tf===currentTF);
+    });
 
     await loadCandles(currentTF);
     await runAnalysis();
@@ -2337,8 +2376,11 @@ async function loadHistory(){
     history.forEach(item=>{
       const analysis=item.analysis||{};
 
-      const dateValue=item.createdAt;
-      const date=new Date(dateValue);
+      // Accept ISO strings, millisecond timestamps and Unix-second timestamps.
+      const rawDate=item.createdAt;
+      const date=typeof rawDate==="number"
+        ?new Date(rawDate<1e12?rawDate*1000:rawDate)
+        :new Date(rawDate);
 
       const dateText=Number.isNaN(date.getTime())
         ?"Date unavailable"
@@ -2434,10 +2476,16 @@ $("exportCsvBtn").addEventListener("click",()=>{
     "Confidence"
   ];
 
+  // Neutralise spreadsheet formula injection (cells starting with = + - @).
+  const safe=value=>{
+    const text=String(value);
+    return /^[=+\-@]/.test(text)?"'"+text:text;
+  };
+
   const csv=[headers,...historyRows]
     .map(row=>
       row.map(value=>
-        `"${String(value).replace(/"/g,'""')}"`
+        `"${safe(value).replace(/"/g,'""')}"`
       ).join(",")
     )
     .join("\n");
@@ -2450,9 +2498,12 @@ $("exportCsvBtn").addEventListener("click",()=>{
 
   link.href=url;
   link.download="mentor_forexbot_analysis_history.csv";
+  document.body.appendChild(link);
   link.click();
+  link.remove();
 
-  URL.revokeObjectURL(url);
+  // Revoking immediately can cancel the download in some browsers.
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 
 /* BACKEND URL SETTINGS */
