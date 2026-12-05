@@ -521,12 +521,19 @@ async function getBrokerConnectionStatus(env, userUid = null) {
       Boolean(device.quote_time);
     const quoteFresh = quoteAge !== null && quoteAge >= 0 &&
       quoteAge <= MAX_TELEMETRY_AGE_SECONDS;
-    const connected = heartbeatFresh && telemetryReceived && quoteFresh;
+   // Broker connection depends on heartbeat and valid telemetry.
+// Quote freshness is tracked separately because the market can be closed.
+const connected = heartbeatFresh && telemetryReceived;
 
-    let reason = "Fresh MT5 telemetry received and stored.";
-    if (!heartbeatFresh) reason = "The MT5 heartbeat is missing or outdated.";
-    else if (!telemetryReceived) reason = "Account or Gold quote telemetry is incomplete.";
-    else if (!quoteFresh) reason = "The latest MT5 Gold quote is stale.";
+let reason = "Broker connected. Fresh MT5 heartbeat received.";
+
+if (!heartbeatFresh) {
+  reason = "The MT5 heartbeat is missing or outdated.";
+} else if (!telemetryReceived) {
+  reason = "Account or Gold quote telemetry is incomplete.";
+} else if (!quoteFresh) {
+  reason = "Broker connected. Latest quote is stale; market may be closed.";
+}
 
     return {
       brokerConnection: connected, brokerStatus: connected ? "CONNECTED" : "DISCONNECTED",
