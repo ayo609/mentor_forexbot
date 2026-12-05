@@ -1489,12 +1489,20 @@ async function getDiagnostics(env, request, userUid) {
   const failure = checks.some(c => c.status === "FAIL");
   const warning = checks.some(c => c.status === "WARNING");
 
-  return {
-    success: true, service: "mentor_forexbot",
+   return {
+    success: true,
+    service: "mentor_forexbot",
     overall: failure ? "FAIL" : warning ? "WARNING" : "PASS",
+
     brokerConnection: broker.brokerConnection,
-    testedAt: new Date().toISOString(), checks,
-    tradingPermission: "NO_TRADE", executionAllowed: false
+    brokerDetails: broker,
+    brokerSymbol: broker.symbol,
+
+    testedAt: new Date().toISOString(),
+    checks,
+
+    tradingPermission: "NO_TRADE",
+    executionAllowed: false
   };
 }
 
