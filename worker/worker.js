@@ -1,14 +1,35 @@
+
+// ============================================================
+// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
+// PART 1 OF 3
+// Core configuration, authentication, D1 access, MT5 data,
+// technical indicators and market-data validation.
+//
+// IMPORTANT:
+// - DEMO execution only.
+// - REAL accounts are rejected by the execution pipeline.
+// - Uses real Exness MT5 candles only.
+// - No external spot-price fallback for trading decisions.
+// ============================================================
+
 const PROJECT_ID = "forexbot-d5dd6";
 const FIREBASE_ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
-const FIREBASE_JWKS = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
-const SPOT_URL = "https://xaus.com/api/v1/spot?currency=USD&unit=oz&compact=1";
+const FIREBASE_JWKS =
+  "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+
+const SPOT_URL =
+  "https://xaus.com/api/v1/spot?currency=USD&unit=oz&compact=1";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
+const SYMBOL = "XAUUSDm";
+const STRATEGY_VERSION = "MFB-AUTO-1.0";
+
 const MAX_TELEMETRY_AGE_SECONDS = 120;
-const MAX_CANDLE_BATCH_SIZE = 200;
+const MAX_QUOTE_AGE_SECONDS = 60;
 const MAX_CANDLE_AGE_SECONDS = 365 * 24 * 60 * 60;
+const MAX_CANDLE_BATCH_SIZE = 200;
 const MAX_ANALYSIS_CANDLES = 3000;
 const MAX_CHART_CANDLES = 50000;
 const MAX_HISTORY_ITEMS = 50;
@@ -20,44 +41,112 @@ const TIMEFRAMES = Object.freeze({
   "30m": 1800
 });
 
+const STRATEGY_TIMEFRAMES = ["5m", "15m", "30m"];
+
+const DEFAULT_SETTINGS = Object.freeze({
+  automation_enabled: 0,
+  execution_mode: "DISABLED",
+  risk_percent: 0.25,
+  daily_loss_limit_percent: 1.5,
+  max_open_positions: 1,
+  minimum_risk_reward: 1.5
+});
+
+const MAX_RISK_PERCENT = 0.5;
+const MAX_DAILY_LOSS_PERCENT = 2.0;
+const MAX_SPREAD_POINTS = 100;
+const COMMAND_EXPIRY_SECONDS = 45;
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
-  "Cache-Control": "no-store"
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, X-Device-Token",
+  "Access-Control-Max-Age": "86400"
 };
 
-let jwksCache = null;
-let jwksCacheTime = 0;
+// ------------------------------------------------------------
+// RESPONSE AND GENERAL UTILITIES
+// ------------------------------------------------------------
 
-// ==================================================
-// GENERAL UTILITIES
-// ==================================================
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data, null, 2), {
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
     status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json" }
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders
+    }
   });
 }
 
-function errorResponse(message, status = 500) {
-  return json({ success: false, error: message }, status);
+function errorResponse(message, status = 400, details = undefined) {
+  return json({
+    success: false,
+    error: message,
+    ...(details !== undefined ? { details } : {})
+  }, status);
 }
 
-function number(value) {
-  if (value === null || value === undefined || value === "") return null;
+function number(value, fallback = null) {
   const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function round(value, digits = 2) {
-  return Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
+  const n = number(value);
+  if (n === null) return null;
+  const factor = 10 ** digits;
+  return Math.round(n * factor) / factor;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
 }
 
 function randomHex(bytes = 32) {
-  return [...crypto.getRandomValues(new Uint8Array(bytes))]
-    .map(b => b.toString(16).padStart(2, "0")).join("");
+  const array = new Uint8Array(bytes);
+  crypto.getRandomValues(array);
+  return [...array].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+function unixNow() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function isoNow() {
+  return new Date().toISOString();
+}
+
+function toUnixSeconds(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 1000000000000
+      ? Math.floor(value / 1000)
+      : Math.floor(value);
+  }
+
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) {
+      return Math.floor(parsed / 1000);
+    }
+
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) {
+      return numeric > 1000000000000
+        ? Math.floor(numeric / 1000)
+        : Math.floor(numeric);
+    }
+  }
+
+  return null;
+}
+
+function calculateAgeSeconds(value) {
+  const timestamp = toUnixSeconds(value);
+  if (timestamp === null) return Infinity;
+  return Math.max(0, unixNow() - timestamp);
 }
 
 function sleep(ms) {
@@ -65,1607 +154,3169 @@ function sleep(ms) {
 }
 
 function modelList(env) {
+  const configured = String(env.GEMINI_MODEL || "").trim();
   return [...new Set([
-    env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+    configured || DEFAULT_GEMINI_MODEL,
+    DEFAULT_GEMINI_MODEL,
     GEMINI_FALLBACK_MODEL
   ])];
 }
 
-function toUnixSeconds(value) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 100000000000 ? Math.floor(value / 1000) : Math.floor(value);
-  }
-  if (typeof value === "string") {
-    const v = value.trim();
-    if (/^\d+(\.\d+)?$/.test(v)) return toUnixSeconds(Number(v));
-    const parsed = Date.parse(v);
-    if (Number.isFinite(parsed)) return Math.floor(parsed / 1000);
-  }
-  return null;
-}
-
-function calculateAgeSeconds(timestamp) {
-  const seconds = toUnixSeconds(timestamp);
-  return seconds === null ? null : Math.floor(Date.now() / 1000) - seconds;
-}
-
-async function fetchJSON(url, timeoutMs = 15000) {
+async function fetchJSON(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
     const response = await fetch(url, {
-      headers: { Accept: "application/json" },
+      ...options,
       signal: controller.signal
     });
-    if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}`);
-    return await response.json();
+
+    const text = await response.text();
+    let data = null;
+
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      throw new Error("The remote service returned invalid JSON.");
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error?.message ||
+        data?.error ||
+        `Remote request failed (${response.status}).`
+      );
+    }
+
+    return data;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timeout);
   }
 }
 
 async function readJsonBody(request) {
   try {
     const body = await request.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
-    return body;
+    return body && typeof body === "object" ? body : null;
   } catch {
-    throw new Error("A valid JSON request body is required.");
+    return null;
   }
 }
 
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+
+  const encoder = new TextEncoder();
+  const aa = encoder.encode(a);
+  const bb = encoder.encode(b);
+
+  if (aa.length !== bb.length) return false;
+
+  let result = 0;
+  for (let i = 0; i < aa.length; i++) {
+    result |= aa[i] ^ bb[i];
+  }
+  return result === 0;
+}
+
+async function sha256Hex(value) {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)]
+    .map(x => x.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// ------------------------------------------------------------
+// D1 DATABASE
+// ------------------------------------------------------------
+
 function requireDatabase(env) {
-  if (!env.BOT_DB) throw new Error("BOT_DB D1 binding is missing.");
+  if (!env.BOT_DB) {
+    throw new Error("D1 database binding BOT_DB is missing.");
+  }
+  return env.BOT_DB;
+}
+
+async function getDeviceById(db, deviceId, userUid = null) {
+  if (!deviceId) return null;
+
+  let query = `
+    SELECT *
+    FROM bot_devices
+    WHERE id = ?
+  `;
+
+  const params = [deviceId];
+
+  if (userUid) {
+    query += " AND user_uid = ?";
+    params.push(userUid);
+  }
+
+  return db.prepare(query).bind(...params).first();
+}
+
+async function getLatestDevice(db, userUid) {
+  return db.prepare(`
+    SELECT *
+    FROM bot_devices
+    WHERE user_uid = ?
+    ORDER BY COALESCE(last_seen, created_at) DESC
+    LIMIT 1
+  `).bind(userUid).first();
+}
+
+async function getBotSettings(db, userUid) {
+  const existing = await db.prepare(`
+    SELECT *
+    FROM bot_settings
+    WHERE user_uid = ?
+  `).bind(userUid).first();
+
+  if (existing) return existing;
+
+  return {
+    user_uid: userUid,
+    ...DEFAULT_SETTINGS
+  };
 }
 
 function normalizeTimeframe(value) {
-  const key = String(value || "").trim().toLowerCase();
-  return Object.prototype.hasOwnProperty.call(TIMEFRAMES, key) ? key : null;
+  const timeframe = String(value || "").toLowerCase().trim();
+  return Object.hasOwn(TIMEFRAMES, timeframe) ? timeframe : null;
 }
 
-function intervalSeconds(interval) {
-  return TIMEFRAMES[normalizeTimeframe(interval)] || null;
+function intervalSeconds(timeframe) {
+  const normalized = normalizeTimeframe(timeframe);
+  return normalized ? TIMEFRAMES[normalized] : null;
 }
 
 function normalizeRange(value) {
-  const raw = String(value || "").trim().toLowerCase();
-  const aliases = {
-    "1m": "1mo", "1month": "1mo", "1mo": "1mo",
-    "3m": "3mo", "3month": "3mo", "3months": "3mo", "3mo": "3mo",
-    "6m": "6mo", "6month": "6mo", "6months": "6mo", "6mo": "6mo",
-    "1y": "1y", "12m": "1y", "1year": "1y",
-    "1d": "1d", "2d": "2d", "5d": "5d"
-  };
-  return aliases[raw] || null;
+  const allowed = new Set([
+    "1d", "2d", "3d", "5d", "7d", "14d",
+    "30d", "60d", "90d", "180d", "365d"
+  ]);
+
+  const range = String(value || "2d").toLowerCase().trim();
+  return allowed.has(range) ? range : "2d";
 }
 
 function secondsForRange(range) {
-  const normalized = normalizeRange(range);
-  const days = {
-    "1d": 1, "2d": 2, "5d": 5,
-    "1mo": 30, "3mo": 90, "6mo": 180, "1y": 365
-  };
-  return normalized ? days[normalized] * 86400 : null;
+  const days = Number(String(normalizeRange(range)).replace("d", ""));
+  return days * 86400;
 }
 
-function chartLimitFor(interval) {
-  return MAX_CHART_CANDLES;
+function chartLimitFor(timeframe, range) {
+  const interval = intervalSeconds(timeframe);
+  if (!interval) return 500;
+
+  return Math.min(
+    MAX_CHART_CANDLES,
+    Math.ceil(secondsForRange(range) / interval)
+  );
 }
 
-// ==================================================
-// GOLD SPOT REFERENCE (INFORMATIONAL ONLY)
-// ==================================================
-
-function extractSpotPrice(data) {
-  const candidates = [
-    data?.spot_usd_oz,
-    data?.data?.spot_usd_oz,
-    data?.xau?.price,
-    data?.data?.xau?.price
-  ];
-  for (const candidate of candidates) {
-    const n = number(candidate);
-    if (n !== null && n > 0) return n;
-  }
-  return null;
-}
-
-function getSpotTimestamp(data) {
-  return data?.price_as_of || data?.data?.price_as_of ||
-    data?.data_state?.as_of || data?.dataState?.as_of ||
-    data?.timestamp || data?.updated_at || data?.updatedAt || null;
-}
-
-async function getSpot() {
-  const data = await fetchJSON(SPOT_URL);
-  const price = extractSpotPrice(data);
-  if (price === null) throw new Error("XAUS did not return a valid USD Gold spot price.");
-  const timestamp = getSpotTimestamp(data);
-  const ageSeconds = calculateAgeSeconds(timestamp);
-  const stale = ageSeconds === null || ageSeconds < 0 || ageSeconds > 300;
-  return {
-    success: true, price, symbol: "XAU/USD",
-    instrument: "External Gold spot reference",
-    currency: "USD", unit: "troy ounce", source: "xaus.com",
-    timestamp, updatedAt: new Date().toISOString(), ageSeconds, stale,
-    tradableQuote: false, brokerFeedConnected: false,
-    note: "Informational reference only. Not used by broker analysis."
-  };
-}
-
-// ==================================================
+// ------------------------------------------------------------
 // FIREBASE AUTHENTICATION
-// ==================================================
+// ------------------------------------------------------------
 
-function decodeBase64Url(value) {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
-  const binary = atob(padded);
-  return Uint8Array.from(binary, c => c.charCodeAt(0));
+let firebaseKeyCache = null;
+let firebaseKeyCacheTime = 0;
+
+async function getFirebasePublicKeys() {
+  const now = Date.now();
+
+  if (firebaseKeyCache && now - firebaseKeyCacheTime < 3600000) {
+    return firebaseKeyCache;
+  }
+
+  const response = await fetch(FIREBASE_JWKS, {
+    headers: { "Accept": "application/json" }
+  });
+
+  if (!response.ok) {
+    throw new Error("Unable to retrieve Firebase public keys.");
+  }
+
+  const data = await response.json();
+
+  if (!Array.isArray(data.keys)) {
+    throw new Error("Firebase public-key response is invalid.");
+  }
+
+  firebaseKeyCache = data.keys;
+  firebaseKeyCacheTime = now;
+
+  return firebaseKeyCache;
 }
 
-async function getFirebaseKeys(forceRefresh = false) {
-  const now = Date.now();
-  if (!forceRefresh && jwksCache && now - jwksCacheTime < 3600000) return jwksCache;
-  const response = await fetch(FIREBASE_JWKS);
-  if (!response.ok) throw new Error("Could not retrieve Firebase public keys.");
-  const data = await response.json();
-  jwksCache = data.keys || [];
-  jwksCacheTime = now;
-  return jwksCache;
+function base64UrlToBytes(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+function decodeJwtPart(value) {
+  const bytes = base64UrlToBytes(value);
+  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 async function verifyFirebaseToken(token) {
-  const parts = token.split(".");
-  if (parts.length !== 3) throw new Error("Invalid Firebase ID token.");
-
-  const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
-  const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
-  if (header.alg !== "RS256" || !header.kid) throw new Error("Unsupported token signing algorithm.");
-
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    payload.aud !== PROJECT_ID ||
-    payload.iss !== FIREBASE_ISSUER ||
-    typeof payload.sub !== "string" ||
-    !payload.sub ||
-    payload.sub.length > 128 ||
-    !Number.isFinite(payload.exp) ||
-    !Number.isFinite(payload.iat) ||
-    !Number.isFinite(payload.auth_time) ||
-    payload.exp <= now ||
-    payload.iat > now + 60 ||
-    payload.auth_time > now + 60
-  ) throw new Error("Firebase token claims are invalid or expired.");
-
-  let keys = await getFirebaseKeys();
-  let jwk = keys.find(key => key.kid === header.kid);
-  if (!jwk) {
-    keys = await getFirebaseKeys(true);
-    jwk = keys.find(key => key.kid === header.kid);
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid Firebase authentication token.");
   }
-  if (!jwk) throw new Error("Firebase signing key was not found.");
+
+  const header = decodeJwtPart(parts[0]);
+  const payload = decodeJwtPart(parts[1]);
+
+  if (header.alg !== "RS256" || !header.kid) {
+    throw new Error("Unsupported Firebase token signature.");
+  }
+
+  const keys = await getFirebasePublicKeys();
+  const jwk = keys.find(key => key.kid === header.kid);
+
+  if (!jwk) {
+    throw new Error("Firebase signing key was not found.");
+  }
 
   const publicKey = await crypto.subtle.importKey(
-    "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
+    "jwk",
+    jwk,
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      hash: "SHA-256"
+    },
+    false,
+    ["verify"]
   );
+
+  const signedData = new TextEncoder().encode(
+    `${parts[0]}.${parts[1]}`
+  );
+
+  const signature = base64UrlToBytes(parts[2]);
+
   const valid = await crypto.subtle.verify(
-    "RSASSA-PKCS1-v1_5", publicKey, decodeBase64Url(parts[2]),
-    new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+    "RSASSA-PKCS1-v1_5",
+    publicKey,
+    signature,
+    signedData
   );
-  if (!valid) throw new Error("Firebase token signature is invalid.");
-  return payload;
+
+  if (!valid) {
+    throw new Error("Firebase token signature is invalid.");
+  }
+
+  const now = unixNow();
+
+  if (payload.iss !== FIREBASE_ISSUER) {
+    throw new Error("Firebase token issuer is invalid.");
+  }
+
+  if (payload.aud !== PROJECT_ID) {
+    throw new Error("Firebase token audience is invalid.");
+  }
+
+  if (!payload.sub || typeof payload.sub !== "string") {
+    throw new Error("Firebase user ID is missing.");
+  }
+
+  if (number(payload.exp, 0) <= now) {
+    throw new Error("Firebase session has expired.");
+  }
+
+  if (number(payload.iat, 0) > now + 60) {
+    throw new Error("Firebase token issue time is invalid.");
+  }
+
+  if (number(payload.auth_time, 0) > now + 60) {
+    throw new Error("Firebase authentication time is invalid.");
+  }
+
+  return {
+    uid: payload.sub,
+    email: payload.email || null,
+    claims: payload
+  };
 }
 
 async function getAuthenticatedUser(request) {
   const authorization = request.headers.get("Authorization") || "";
-  if (!authorization.startsWith("Bearer ")) throw new Error("Firebase authentication is required.");
-  return verifyFirebaseToken(authorization.slice(7));
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+  if (!match) {
+    throw new Error("Firebase authentication is required.");
+  }
+
+  return verifyFirebaseToken(match[1].trim());
 }
 
-// ==================================================
-// DEVICE SECURITY
-// ==================================================
+// ------------------------------------------------------------
+// MT5 DEVICE AUTHENTICATION
+// ------------------------------------------------------------
 
-async function hashDeviceValue(value, env) {
-  if (!env.EA_SHARED_SECRET) throw new Error("EA_SHARED_SECRET is missing.");
-  const input = new TextEncoder().encode(`${env.EA_SHARED_SECRET}:${value}`);
-  const digest = await crypto.subtle.digest("SHA-256", input);
-  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+function getDeviceToken(request) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+  if (match) return match[1].trim();
+
+  return String(request.headers.get("X-Device-Token") || "").trim();
 }
 
 async function getAuthenticatedDevice(request, env) {
-  requireDatabase(env);
-  if (!env.EA_SHARED_SECRET) throw new Error("EA_SHARED_SECRET is missing.");
-  const authorization = request.headers.get("Authorization") || "";
-  if (!authorization.startsWith("Bearer ")) throw new Error("MT5 device token is required.");
-  const token = authorization.slice(7).trim();
-  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Invalid MT5 device token.");
+  const token = getDeviceToken(request);
 
-  const tokenHash = await hashDeviceValue(token, env);
-  const device = await env.BOT_DB.prepare(`
-    SELECT id, user_uid, device_name, broker, symbol, status
-    FROM bot_devices WHERE token_hash = ?
+  if (!token || !/^[a-f0-9]{64}$/i.test(token)) {
+    throw new Error("A valid paired MT5 device token is required.");
+  }
+
+  if (!env.EA_SHARED_SECRET) {
+    throw new Error("EA_SHARED_SECRET is not configured.");
+  }
+
+  const db = requireDatabase(env);
+  const tokenHash = await sha256Hex(
+    `${env.EA_SHARED_SECRET}:${token}`
+  );
+
+  const device = await db.prepare(`
+    SELECT *
+    FROM bot_devices
+    WHERE token_hash = ?
+    LIMIT 1
   `).bind(tokenHash).first();
 
-  if (!device || device.status !== "paired") {
-    throw new Error("MT5 device is not paired or has been disabled.");
+  if (!device) {
+    throw new Error("MT5 device authentication failed.");
   }
+
   return device;
 }
 
-// ==================================================
-// MT5 PAIRING
-// ==================================================
-
-async function createPairCode(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const code = randomHex(32);
-  const codeHash = await hashDeviceValue(code, env);
-  const id = randomHex(16);
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-  await env.BOT_DB.prepare(`
-    INSERT INTO device_pair_codes (id, user_uid, code_hash, expires_at)
-    VALUES (?, ?, ?, ?)
-  `).bind(id, user.sub, codeHash, expiresAt).run();
-
-  return json({
-    success: true, pairingCode: code, expiresAt,
-    instructions: "Enter this one-time code into your MT5 Expert Advisor. It expires in 10 minutes."
-  });
-}
-
-async function pairMT5Device(request, env) {
-  requireDatabase(env);
-  const body = await readJsonBody(request);
-  const code = String(body.code || "").trim();
-  const deviceName = String(body.deviceName || "MT5 Terminal").trim();
-
-  if (!/^[a-f0-9]{64}$/i.test(code)) return errorResponse("Invalid pairing code.", 400);
-  if (!deviceName || deviceName.length > 80) return errorResponse("Invalid device name.", 400);
-
-  const codeHash = await hashDeviceValue(code, env);
-  const pairRecord = await env.BOT_DB.prepare(`
-    UPDATE device_pair_codes SET used_at = CURRENT_TIMESTAMP
-    WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?
-    RETURNING id, user_uid
-  `).bind(codeHash, new Date().toISOString()).first();
-
-  if (!pairRecord) return errorResponse("Pairing code is invalid, expired or already used.", 401);
-
-  const deviceId = randomHex(16);
-  const deviceToken = randomHex(32);
-  const tokenHash = await hashDeviceValue(deviceToken, env);
-
-  try {
-    await env.BOT_DB.prepare(`
-      INSERT INTO bot_devices
-      (id, user_uid, device_name, broker, symbol, status,
-       token_hash, token_last4, paired_at, last_seen)
-      VALUES (?, ?, ?, 'Exness', 'XAUUSDm', 'paired', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    `).bind(deviceId, pairRecord.user_uid, deviceName, tokenHash, deviceToken.slice(-4)).run();
-  } catch {
-    return errorResponse("Device registration failed. Generate a new pairing code.", 500);
-  }
-
-  return json({
-    success: true, deviceId, deviceToken, broker: "Exness", symbol: "XAUUSDm",
-    message: "Device paired. Save this token securely; it will not be shown again."
-  });
-}
-
-// ==================================================
-// MT5 BROKER CANDLE VALIDATION AND STORAGE
-// ==================================================
-
-function validateBrokerCandle(candle, timeframe, nowSeconds) {
-  if (!candle || typeof candle !== "object" || Array.isArray(candle)) {
-    throw new Error("Invalid candle object.");
-  }
-  const seconds = intervalSeconds(timeframe);
-  if (!seconds) throw new Error("Unsupported candle timeframe.");
-
-  const time = toUnixSeconds(candle.time ?? candle.candle_time);
-  const open = number(candle.open);
-  const high = number(candle.high);
-  const low = number(candle.low);
-  const close = number(candle.close);
-  const tickVolume = number(candle.tickVolume ?? candle.tick_volume ?? 0);
-  const spread = number(candle.spread ?? 0);
-  const realVolume = number(candle.realVolume ?? candle.real_volume ?? 0);
-
-  if (time === null || !Number.isInteger(time) || time <= 0) {
-    throw new Error("Candle timestamp must be a valid Unix timestamp in seconds.");
-  }
-  if (time % seconds !== 0) {
-    throw new Error(`Candle timestamp is not aligned to a ${timeframe} boundary.`);
-  }
-  if (time + seconds > nowSeconds) {
-    throw new Error(`Only fully closed ${timeframe} candles are accepted.`);
-  }
-  if (time < nowSeconds - MAX_CANDLE_AGE_SECONDS) {
-    throw new Error("Candle is older than the permitted 365-day history window.");
-  }
-  if ([open, high, low, close].some(v => v === null || v <= 0)) {
-    throw new Error("Candle OHLC values must be positive finite numbers.");
-  }
-  if (high < Math.max(open, close, low) || low > Math.min(open, close, high)) {
-    throw new Error("Candle OHLC price relationships are invalid.");
-  }
-  for (const [name, value] of [
-    ["tickVolume", tickVolume], ["spread", spread], ["realVolume", realVolume]
-  ]) {
-    if (value === null || !Number.isInteger(value) || value < 0) {
-      throw new Error(`${name} must be a non-negative integer.`);
-    }
-  }
-  return { time, open, high, low, close, tickVolume, spread, realVolume };
-}
-
-async function mt5ReceiveCandles(request, env) {
-  const device = await getAuthenticatedDevice(request, env);
-  if (device.symbol !== "XAUUSDm") return errorResponse("This device is not paired to XAUUSDm.", 403);
-
-  let body;
-  try { body = await readJsonBody(request); }
-  catch (error) { return errorResponse(error.message, 400); }
-
-  const symbol = String(body.symbol || "");
-  const timeframe = normalizeTimeframe(body.timeframe);
-  const candles = body.candles;
-
-  if (symbol !== "XAUUSDm") return errorResponse("Only XAUUSDm candles are accepted.", 400);
-  if (!timeframe) return errorResponse("Accepted timeframes are 1m, 5m, 15m and 30m.", 400);
-  if (!Array.isArray(candles) || candles.length < 1 || candles.length > MAX_CANDLE_BATCH_SIZE) {
-    return errorResponse(`Candles must contain between 1 and ${MAX_CANDLE_BATCH_SIZE} records.`, 400);
-  }
-
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const validated = [];
-  const seen = new Set();
-  try {
-    for (const candle of candles) {
-      const item = validateBrokerCandle(candle, timeframe, nowSeconds);
-      if (!seen.has(item.time)) {
-        seen.add(item.time);
-        validated.push(item);
-      }
-    }
-  } catch (error) {
-    return errorResponse(error.message, 400);
-  }
-  if (!validated.length) return errorResponse("No unique valid candles were supplied.", 400);
-
-  const statements = validated.map(candle => env.BOT_DB.prepare(`
-    INSERT INTO market_candles
-    (device_id, user_uid, symbol, timeframe, candle_time,
-     open, high, low, close, tick_volume, spread, real_volume, received_at)
-    VALUES (?, ?, 'XAUUSDm', ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(device_id, symbol, timeframe, candle_time)
-    DO UPDATE SET
-      user_uid = excluded.user_uid,
-      open = excluded.open, high = excluded.high, low = excluded.low,
-      close = excluded.close, tick_volume = excluded.tick_volume,
-      spread = excluded.spread, real_volume = excluded.real_volume,
-      received_at = CURRENT_TIMESTAMP
-  `).bind(
-    device.id, device.user_uid, timeframe, candle.time,
-    candle.open, candle.high, candle.low, candle.close,
-    candle.tickVolume, candle.spread, candle.realVolume
-  ));
-
-  await env.BOT_DB.batch(statements);
-
-  return json({
-    success: true,
-    symbol: "XAUUSDm",
-    timeframe,
-    received: validated.length,
-    firstCandleTime: Math.min(...validated.map(c => c.time)),
-    lastCandleTime: Math.max(...validated.map(c => c.time)),
-    storedAt: new Date().toISOString()
-  });
-}
-// ==================================================
+// ------------------------------------------------------------
 // BROKER CONNECTION STATUS
-// ==================================================
+// Heartbeat + telemetry determine connection.
+// Quote freshness is evaluated separately.
+// This keeps the device connected during weekends.
+// ------------------------------------------------------------
 
-async function getBrokerConnectionStatus(env, userUid = null) {
-  const disconnected = {
-    brokerConnection: false, brokerStatus: "DISCONNECTED",
-    deviceId: null, deviceName: null, accountTradeMode: "UNKNOWN",
-    quoteFresh: false, telemetryReceived: false, heartbeatFresh: false,
-    lastSeen: null, quoteTime: null, quoteAgeSeconds: null,
-    bid: null, ask: null, reason: "No recent valid MT5 telemetry was found."
-  };
-  if (!env.BOT_DB) return disconnected;
-
+function parseStatusJson(device) {
   try {
-    const sql = userUid ? `
-      SELECT id, user_uid, device_name, broker, symbol, status, last_seen,
-        account_trade_mode, account_balance, account_equity,
-        quote_bid, quote_ask, quote_time, symbol_trade_allowed, last_status_json
-      FROM bot_devices WHERE user_uid = ? AND status = 'paired' AND symbol = 'XAUUSDm'
-      ORDER BY last_seen DESC LIMIT 1
-    ` : `
-      SELECT id, user_uid, device_name, broker, symbol, status, last_seen,
-        account_trade_mode, account_balance, account_equity,
-        quote_bid, quote_ask, quote_time, symbol_trade_allowed, last_status_json
-      FROM bot_devices WHERE status = 'paired' AND symbol = 'XAUUSDm'
-      ORDER BY last_seen DESC LIMIT 1
-    `;
-    const statement = env.BOT_DB.prepare(sql);
-    const device = userUid ? await statement.bind(userUid).first() : await statement.first();
-    if (!device) return { ...disconnected, reason: "No paired XAUUSDm MT5 device was found." };
-
-    let telemetry = null;
-    try { telemetry = device.last_status_json ? JSON.parse(device.last_status_json) : null; }
-    catch { telemetry = null; }
-
-    const lastSeenAge = calculateAgeSeconds(device.last_seen);
-    const quoteAge = calculateAgeSeconds(device.quote_time);
-    const heartbeatFresh = lastSeenAge !== null && lastSeenAge >= 0 &&
-      lastSeenAge <= MAX_TELEMETRY_AGE_SECONDS;
-    const bid = number(device.quote_bid);
-    const ask = number(device.quote_ask);
-    const balance = number(device.account_balance);
-    const equity = number(device.account_equity);
-
-    const telemetryReceived = Boolean(telemetry) &&
-      device.account_trade_mode !== "UNKNOWN" &&
-      balance !== null && balance >= 0 &&
-      equity !== null && equity >= 0 &&
-      bid !== null && bid > 0 && ask !== null && ask >= bid &&
-      Boolean(device.quote_time);
-    const quoteFresh = quoteAge !== null && quoteAge >= 0 &&
-      quoteAge <= MAX_TELEMETRY_AGE_SECONDS;
-   // Broker connection depends on heartbeat and valid telemetry.
-// Quote freshness is tracked separately because the market can be closed.
-const connected = heartbeatFresh && telemetryReceived;
-
-let reason = "Broker connected. Fresh MT5 heartbeat received.";
-
-if (!heartbeatFresh) {
-  reason = "The MT5 heartbeat is missing or outdated.";
-} else if (!telemetryReceived) {
-  reason = "Account or Gold quote telemetry is incomplete.";
-} else if (!quoteFresh) {
-  reason = "Broker connected. Latest quote is stale; market may be closed.";
-}
-
-    return {
-      brokerConnection: connected, brokerStatus: connected ? "CONNECTED" : "DISCONNECTED",
-      deviceId: device.id, deviceName: device.device_name,
-      broker: device.broker, symbol: device.symbol,
-      accountTradeMode: device.account_trade_mode || "UNKNOWN",
-      quoteFresh, telemetryReceived, heartbeatFresh,
-      lastSeen: device.last_seen, lastSeenAgeSeconds: lastSeenAge,
-      quoteTime: device.quote_time, quoteAgeSeconds: quoteAge,
-      bid, ask, accountBalance: balance, accountEquity: equity,
-      symbolTradeAllowed: device.symbol_trade_allowed === 1, reason
-    };
-  } catch (error) {
-    return { ...disconnected, reason: `Broker status check failed: ${error.message}` };
+    return device?.last_status_json
+      ? JSON.parse(device.last_status_json)
+      : {};
+  } catch {
+    return {};
   }
 }
 
-// ==================================================
-// GET STORED BROKER CANDLES
-// ==================================================
-
-async function getLatestBrokerCandles(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const url = new URL(request.url);
-  const timeframe = normalizeTimeframe(url.searchParams.get("timeframe") || "15m");
-  if (!timeframe) return errorResponse("Accepted timeframes are 1m, 5m, 15m and 30m.", 400);
-
-  const requestedLimit = Number(url.searchParams.get("limit") || 100);
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(chartLimitFor(timeframe), Math.max(1, Math.floor(requestedLimit)))
-    : 100;
-
-  const device = await env.BOT_DB.prepare(`
-    SELECT id, device_name, broker, symbol, last_seen FROM bot_devices
-    WHERE user_uid = ? AND status = 'paired' AND symbol = 'XAUUSDm'
-    ORDER BY last_seen DESC LIMIT 1
-  `).bind(user.sub).first();
-
+function getBrokerConnectionStatus(device) {
   if (!device) {
-    return json({ success: true, connected: false, timeframe, count: 0, candles: [],
-      message: "No paired XAUUSDm MT5 device was found." });
-  }
-
-  const result = await env.BOT_DB.prepare(`
-    SELECT candle_time, open, high, low, close, tick_volume, spread, real_volume, received_at
-    FROM market_candles
-    WHERE user_uid = ? AND device_id = ? AND symbol = 'XAUUSDm' AND timeframe = ?
-    ORDER BY candle_time DESC LIMIT ?
-  `).bind(user.sub, device.id, timeframe, limit).all();
-
-  const candles = (result.results || []).reverse().map(row => ({
-    time: row.candle_time, open: row.open, high: row.high, low: row.low,
-    close: row.close, tickVolume: row.tick_volume, spread: row.spread,
-    realVolume: row.real_volume, receivedAt: row.received_at, complete: true
-  }));
-
-  const latest = candles.length ? candles[candles.length - 1] : null;
-  const ageSeconds = latest ? calculateAgeSeconds(latest.time) : null;
-  const fresh = ageSeconds !== null && ageSeconds >= 0 &&
-    ageSeconds <= intervalSeconds(timeframe) * 2;
-
-  return json({
-    success: true,
-    device: { id: device.id, name: device.device_name, broker: device.broker,
-      symbol: device.symbol, lastSeen: device.last_seen },
-    symbol: "XAUUSDm", timeframe, count: candles.length, candles,
-    latestCandleTime: latest?.time ?? null,
-    latestCandleClose: latest?.close ?? null,
-    latestCandleAgeSeconds: ageSeconds,
-    candleFeedFresh: fresh,
-    brokerCandleFeedConnected: candles.length > 0 && fresh,
-    source: "Exness MT5 broker candles",
-    executionAllowed: false, executionMode: "DISABLED"
-  });
-}
-
-// ==================================================
-// BROKER MARKET DATA FOR ANALYSIS / CHARTS
-// Uses exact timeframe uploaded by MT5; no synthetic candles.
-// ==================================================
-
-function validCandle(candle) {
-  return Number.isFinite(candle.time) &&
-    Number.isFinite(candle.open) && Number.isFinite(candle.high) &&
-    Number.isFinite(candle.low) && Number.isFinite(candle.close) &&
-    candle.open > 0 &&
-    candle.high >= Math.max(candle.open, candle.close, candle.low) &&
-    candle.low <= Math.min(candle.open, candle.close, candle.high);
-}
-
-async function getBrokerMarketData(env, userUid, interval, range, options = {}) {
-  requireDatabase(env);
-  const timeframe = normalizeTimeframe(interval);
-  const normalizedRange = normalizeRange(range);
-  const seconds = intervalSeconds(timeframe);
-  const rangeSeconds = secondsForRange(normalizedRange);
-  if (!seconds || !rangeSeconds) throw new Error("Unsupported interval or historical range.");
-
-  const broker = await getBrokerConnectionStatus(env, userUid);
-  const deviceId = broker.deviceId;
-  const cutoff = Math.floor(Date.now() / 1000) - rangeSeconds;
-  const requestedLimit = Number(options.limit);
-  const defaultLimit = options.forAnalysis ? MAX_ANALYSIS_CANDLES : chartLimitFor(timeframe);
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(MAX_CHART_CANDLES, Math.max(1, Math.floor(requestedLimit)))
-    : defaultLimit;
-
-  if (!deviceId) {
     return {
-      success: false, connected: false, symbol: "XAUUSDm", timeframe,
-      range: normalizedRange, broker, quote: null, candles: [],
-      count: 0, usableCount: 0, dataStale: true,
-      candleFeedFresh: false, quoteFresh: false,
-      coverageHours: 0, availableFrom: null, availableTo: null,
-      error: broker.reason, source: "Exness MT5 broker data",
-      executionAllowed: false, executionMode: "DISABLED"
+      connected: false,
+      heartbeatFresh: false,
+      telemetryReceived: false,
+      quoteFresh: false,
+      reason: "No paired MT5 device."
     };
   }
 
-  const result = await env.BOT_DB.prepare(`
-    SELECT candle_time, open, high, low, close, tick_volume, spread, real_volume
-    FROM market_candles
-    WHERE user_uid = ? AND device_id = ? AND symbol = 'XAUUSDm'
-      AND timeframe = ? AND candle_time >= ?
-    ORDER BY candle_time DESC LIMIT ?
-  `).bind(userUid, deviceId, timeframe, cutoff, limit).all();
+  const heartbeatAge = calculateAgeSeconds(device.last_seen);
+  const status = parseStatusJson(device);
 
-  const candles = (result.results || []).reverse().map(row => ({
-    time: Number(row.candle_time), open: Number(row.open),
-    high: Number(row.high), low: Number(row.low), close: Number(row.close),
-    tickVolume: Number(row.tick_volume || 0), spread: Number(row.spread || 0),
-    realVolume: Number(row.real_volume || 0), complete: true
-  })).filter(validCandle);
+  const heartbeatFresh =
+    heartbeatAge <= MAX_TELEMETRY_AGE_SECONDS;
 
-  const latest = candles.length ? candles[candles.length - 1] : null;
-  const earliest = candles.length ? candles[0] : null;
-  const candleAge = latest ? calculateAgeSeconds(latest.time) : null;
-  const candleFeedFresh = candleAge !== null && candleAge >= 0 &&
-    candleAge <= seconds * 2;
+  const telemetryReceived =
+    number(device.account_equity) !== null &&
+    number(device.account_balance) !== null;
 
-  const quoteValid = broker.bid !== null && broker.ask !== null &&
-    broker.ask >= broker.bid && broker.bid > 0;
-  const quote = quoteValid ? {
-    symbol: "XAUUSDm", bid: broker.bid, ask: broker.ask,
-    price: (broker.bid + broker.ask) / 2,
-    timestamp: broker.quoteTime, ageSeconds: broker.quoteAgeSeconds,
-    fresh: broker.quoteFresh, source: "Exness MT5 live quote"
-  } : null;
-
-  const quoteFresh = Boolean(quote && broker.quoteFresh);
-  const dataStale = !broker.brokerConnection || !quoteFresh || !candleFeedFresh;
-
-  const actualCoverageHours = earliest && latest
-    ? round((latest.time - earliest.time) / 3600, 2) : 0;
+  const quoteAge = calculateAgeSeconds(device.quote_time);
+  const quoteFresh = quoteAge <= MAX_QUOTE_AGE_SECONDS;
 
   return {
-    success: true, connected: broker.brokerConnection,
-    symbol: "XAUUSDm", timeframe, range: normalizedRange,
-    broker, quote, candles, count: candles.length, usableCount: candles.length,
-    latestCandleTime: latest?.time ?? null,
-    latestCandleClose: latest?.close ?? null,
-    latestCandleAgeSeconds: candleAge,
-    candleFeedFresh, quoteFresh, dataStale,
-    source: "Exness MT5 broker data",
-    sourceType: `Broker-provided closed ${timeframe} OHLC candles`,
-    volumeAvailable: true,
-    requestedRangeSeconds: rangeSeconds,
-    requestedRangeDays: Math.round(rangeSeconds / 86400),
-    availableFrom: earliest?.time ?? null,
-    availableTo: latest?.time ?? null,
-    coverageHours: actualCoverageHours,
-    returnedCount: candles.length,
-    resultLimit: limit,
-    possiblyLimited: candles.length >= limit,
-    executionAllowed: false, executionMode: "DISABLED"
+    connected: heartbeatFresh && telemetryReceived,
+    heartbeatFresh,
+    telemetryReceived,
+    quoteFresh,
+    heartbeatAgeSeconds: Number.isFinite(heartbeatAge)
+      ? heartbeatAge
+      : null,
+    quoteAgeSeconds: Number.isFinite(quoteAge)
+      ? quoteAge
+      : null,
+    broker: device.broker || "Exness",
+    symbol: device.symbol || SYMBOL,
+    accountTradeMode: device.account_trade_mode || "UNKNOWN",
+    accountCurrency: device.account_currency || null,
+    balance: number(device.account_balance),
+    equity: number(device.account_equity),
+    bid: number(device.quote_bid),
+    ask: number(device.quote_ask),
+    quoteTime: device.quote_time || null,
+    symbolTradeAllowed:
+      number(device.symbol_trade_allowed, 0) === 1,
+    reason: !heartbeatFresh
+      ? "MT5 heartbeat is stale."
+      : !telemetryReceived
+        ? "Broker account telemetry is missing."
+        : !quoteFresh
+          ? "Device connected; broker quote is stale."
+          : "Connected."
   };
 }
 
-// ==================================================
-// ==================================================
+// ------------------------------------------------------------
+// MT5 CANDLE DATA
+// Only actual broker candles are used for strategy decisions.
+// ------------------------------------------------------------
+
+async function getLatestBrokerCandles(
+  db,
+  device,
+  timeframe,
+  limit = 500
+) {
+  const normalized = normalizeTimeframe(timeframe);
+  if (!normalized) return [];
+
+  const safeLimit = clamp(
+    Math.floor(number(limit, 500)),
+    1,
+    MAX_ANALYSIS_CANDLES
+  );
+
+  const result = await db.prepare(`
+    SELECT
+      candle_time,
+      open,
+      high,
+      low,
+      close,
+      tick_volume,
+      spread,
+      real_volume,
+      received_at
+    FROM market_candles
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND symbol = ?
+      AND timeframe = ?
+    ORDER BY candle_time DESC
+    LIMIT ?
+  `).bind(
+    device.user_uid,
+    device.id,
+    SYMBOL,
+    normalized,
+    safeLimit
+  ).all();
+
+  return (result.results || [])
+    .map(candle => ({
+      time: number(candle.candle_time),
+      open: number(candle.open),
+      high: number(candle.high),
+      low: number(candle.low),
+      close: number(candle.close),
+      volume: number(candle.tick_volume, 0),
+      spread: number(candle.spread, 0),
+      realVolume: number(candle.real_volume, 0),
+      receivedAt: candle.received_at
+    }))
+    .filter(candle =>
+      candle.time !== null &&
+      candle.open !== null &&
+      candle.high !== null &&
+      candle.low !== null &&
+      candle.close !== null &&
+      candle.high >= candle.low &&
+      candle.high >= Math.max(candle.open, candle.close) &&
+      candle.low <= Math.min(candle.open, candle.close)
+    )
+    .reverse();
+}
+
+function validateClosedCandles(candles, timeframe) {
+  const interval = intervalSeconds(timeframe);
+  if (!interval || !Array.isArray(candles)) {
+    return {
+      valid: false,
+      reason: "Invalid timeframe or candle data."
+    };
+  }
+
+  if (candles.length < 60) {
+    return {
+      valid: false,
+      reason: `Insufficient ${timeframe} candles. At least 60 are required.`
+    };
+  }
+
+  const now = unixNow();
+  const latest = candles[candles.length - 1];
+
+  if (!latest || now - latest.time < interval) {
+    return {
+      valid: false,
+      reason: `The latest ${timeframe} candle may still be forming.`
+    };
+  }
+
+  if (now - latest.time > interval * 3) {
+    return {
+      valid: false,
+      reason: `The latest ${timeframe} candle is stale.`
+    };
+  }
+
+  for (let i = 1; i < candles.length; i++) {
+    const previous = candles[i - 1];
+    const current = candles[i];
+
+    if (current.time <= previous.time) {
+      return {
+        valid: false,
+        reason: "Candle timestamps are not strictly increasing."
+      };
+    }
+
+    if (current.time % interval !== 0) {
+      return {
+        valid: false,
+        reason: "Candle timestamp alignment is invalid."
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    count: candles.length,
+    latestTime: latest.time
+  };
+}
+
+// ------------------------------------------------------------
 // TECHNICAL INDICATORS
-// ==================================================
+// ------------------------------------------------------------
 
 function ema(values, period) {
-  if (values.length < period) return null;
-  const multiplier = 2 / (period + 1);
-  let result = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
-  for (let i = period; i < values.length; i++) {
-    result = values[i] * multiplier + result * (1 - multiplier);
+  if (!Array.isArray(values) || values.length < period) {
+    return null;
   }
-  return result;
+
+  const multiplier = 2 / (period + 1);
+
+  let current = values
+    .slice(0, period)
+    .reduce((sum, value) => sum + value, 0) / period;
+
+  for (let i = period; i < values.length; i++) {
+    current =
+      (values[i] - current) * multiplier + current;
+  }
+
+  return current;
 }
 
-function calculateRSI(values, period = 14) {
-  if (values.length <= period) return null;
-  let gains = 0, losses = 0;
+function rsi(values, period = 14) {
+  if (!Array.isArray(values) || values.length <= period) {
+    return null;
+  }
+
+  let gains = 0;
+  let losses = 0;
+
   for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
-    if (change >= 0) gains += change;
-    else losses -= change;
+    if (change > 0) gains += change;
+    else losses += Math.abs(change);
   }
-  let avgGain = gains / period;
-  let avgLoss = losses / period;
+
+  let averageGain = gains / period;
+  let averageLoss = losses / period;
+
   for (let i = period + 1; i < values.length; i++) {
     const change = values[i] - values[i - 1];
-    avgGain = (avgGain * (period - 1) + Math.max(change, 0)) / period;
-    avgLoss = (avgLoss * (period - 1) + Math.max(-change, 0)) / period;
+    const gain = Math.max(change, 0);
+    const loss = Math.max(-change, 0);
+
+    averageGain =
+      (averageGain * (period - 1) + gain) / period;
+
+    averageLoss =
+      (averageLoss * (period - 1) + loss) / period;
   }
-  if (avgLoss === 0) return 100;
-  return 100 - 100 / (1 + avgGain / avgLoss);
+
+  if (averageLoss === 0) return 100;
+
+  const rs = averageGain / averageLoss;
+  return 100 - (100 / (1 + rs));
 }
 
-function calculateATR(candles, period = 14) {
-  if (candles.length <= period) return null;
-  const ranges = [];
+function atr(candles, period = 14) {
+  if (!Array.isArray(candles) || candles.length <= period) {
+    return null;
+  }
+
+  const trueRanges = [];
+
   for (let i = 1; i < candles.length; i++) {
-    const current = candles[i], previous = candles[i - 1];
-    ranges.push(Math.max(
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    trueRanges.push(Math.max(
       current.high - current.low,
       Math.abs(current.high - previous.close),
       Math.abs(current.low - previous.close)
     ));
   }
-  const recent = ranges.slice(-period);
-  return recent.reduce((a, b) => a + b, 0) / recent.length;
+
+  if (trueRanges.length < period) return null;
+
+  let currentAtr = trueRanges
+    .slice(0, period)
+    .reduce((sum, value) => sum + value, 0) / period;
+
+  for (let i = period; i < trueRanges.length; i++) {
+    currentAtr =
+      (currentAtr * (period - 1) + trueRanges[i]) / period;
+  }
+
+  return currentAtr;
 }
 
-// ==================================================
-// BROKER TECHNICAL ANALYSIS
-// ==================================================
+function calculateSupportResistance(candles, lookback = 30) {
+  const sample = candles.slice(-lookback);
 
-function calculateAnalysis(candleData, interval, range) {
-  const sourceCandles = Array.isArray(candleData.candles) ? candleData.candles : [];
-  const usable = sourceCandles.filter(c => c.complete && validCandle(c));
-  const closes = usable.map(c => c.close);
-
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-  const rsi14 = calculateRSI(closes, 14);
-  const atr14 = calculateATR(usable, 14);
-  const recent = usable.slice(-20);
-  const support = recent.length ? Math.min(...recent.map(c => c.low)) : null;
-  const resistance = recent.length ? Math.max(...recent.map(c => c.high)) : null;
-  const latestClose = usable.length ? usable[usable.length - 1].close : null;
-
-  const broker = candleData.broker || {};
-  const quote = candleData.quote || {};
-  const quotePrice = number(quote.price);
-  const quoteAsk = number(quote.ask);
-  const quoteBid = number(quote.bid);
-
-  const trend = ema20 !== null && ema50 !== null
-    ? ema20 > ema50 ? "BULLISH" : ema20 < ema50 ? "BEARISH" : "NEUTRAL"
-    : "UNAVAILABLE";
-
-  const checks = {
-    brokerConnected: Boolean(candleData.connected),
-    quoteFresh: Boolean(candleData.quoteFresh && quotePrice !== null),
-    candleFeedFresh: Boolean(candleData.candleFeedFresh),
-    enoughCompletedCandles: usable.length >= 50,
-    indicatorsAvailable: ema20 !== null && ema50 !== null && rsi14 !== null && atr14 !== null
-  };
-
-  let action = "WAIT";
-  let reason = "Market conditions do not meet the selected signal rules.";
-
-  if (!Object.values(checks).every(Boolean)) {
-    reason = "Broker connection, quote freshness, candle history or indicator checks failed. Trading signals are blocked.";
-  } else if (
-    trend === "BULLISH" && latestClose > ema20 && quotePrice > ema20 &&
-    rsi14 >= 50 && rsi14 <= 68
-  ) {
-    action = "BUY";
-    reason = "Bullish EMA alignment, broker price above EMA20 and RSI within the selected range.";
-  } else if (
-    trend === "BEARISH" && latestClose < ema20 && quotePrice < ema20 &&
-    rsi14 <= 50 && rsi14 >= 32
-  ) {
-    action = "SELL";
-    reason = "Bearish EMA alignment, broker price below EMA20 and RSI within the selected range.";
+  if (sample.length < 10) {
+    return { support: null, resistance: null };
   }
-
-  let entry = null, stopLoss = null, takeProfit1 = null, takeProfit2 = null, takeProfit3 = null;
-  if (action !== "WAIT" && atr14 !== null && quoteAsk !== null && quoteBid !== null) {
-    const riskDistance = atr14 * 1.5;
-    entry = action === "BUY" ? quoteAsk : quoteBid;
-    if (action === "BUY") {
-      stopLoss = entry - riskDistance;
-      takeProfit1 = entry + riskDistance * 2;
-      takeProfit2 = entry + riskDistance * 3;
-      takeProfit3 = entry + riskDistance * 4;
-    } else {
-      stopLoss = entry + riskDistance;
-      takeProfit1 = entry - riskDistance * 2;
-      takeProfit2 = entry - riskDistance * 3;
-      takeProfit3 = entry - riskDistance * 4;
-    }
-  }
-
-  const dataQualityScore = Math.round([
-    checks.brokerConnected, checks.quoteFresh, checks.candleFeedFresh,
-    checks.enoughCompletedCandles, checks.indicatorsAvailable,
-    trend !== "NEUTRAL" && trend !== "UNAVAILABLE"
-  ].filter(Boolean).length / 6 * 100);
-
-  const roundedEntry = round(entry);
-  const roundedStopLoss = round(stopLoss);
-  const roundedTP1 = round(takeProfit1);
-  const roundedTP2 = round(takeProfit2);
-  const roundedTP3 = round(takeProfit3);
 
   return {
-    success: true, symbol: "XAUUSDm",
-    marketReference: "Exness MT5 live broker quote and broker-provided candles",
-    brokerFeedConnected: Boolean(candleData.connected),
-    tradableQuote: Boolean(candleData.quoteFresh),
-    action, signal: action, reason, reasons: [reason], trend,
-    entry: roundedEntry, stopLoss: roundedStopLoss,
-    takeProfit1: roundedTP1, takeProfit2: roundedTP2, takeProfit3: roundedTP3,
-    confidence: dataQualityScore, dataQualityScore,
-    signalDetails: {
-      action, entry: roundedEntry, stopLoss: roundedStopLoss,
-      takeProfit1: roundedTP1, takeProfit2: roundedTP2, takeProfit3: roundedTP3,
-      riskReward: action === "WAIT" ? null : "1:2 / 1:3 / 1:4",
-      dataQualityScore,
-      confidenceType: "Data-quality score, not probability of profit",
-      executionStatus: "Reference analysis only. Not executable."
-    },
-    indicators: {
-      ema20: round(ema20), ema50: round(ema50), rsi14: round(rsi14),
-      atr14: round(atr14, 4), support: round(support), resistance: round(resistance),
-      lastCompletedCandleClose: round(latestClose),
-      brokerBid: round(quoteBid), brokerAsk: round(quoteAsk),
-      brokerMidPrice: round(quotePrice)
-    },
-    brokerData: {
-      broker: broker.broker || null, symbol: "XAUUSDm", deviceId: broker.deviceId || null,
-      bid: broker.bid ?? null, ask: broker.ask ?? null,
-      quoteTime: broker.quoteTime ?? null, quoteAgeSeconds: broker.quoteAgeSeconds ?? null,
-      candleCount: candleData.count || 0,
-      latestCandleTime: candleData.latestCandleTime ?? null,
-      latestCandleAgeSeconds: candleData.latestCandleAgeSeconds ?? null,
-      candleFeedFresh: Boolean(candleData.candleFeedFresh)
-    },
-    dataIntegrity: {
-      checks, completedCandleCount: usable.length,
-      totalCandleCount: candleData.count || 0,
-      coverageHours: candleData.coverageHours || 0,
-      availableFrom: candleData.availableFrom ?? null,
-      availableTo: candleData.availableTo ?? null,
-      source: "Exness MT5", timeframe: interval,
-      possiblyLimited: Boolean(candleData.possiblyLimited)
-    },
-    timeframe: interval, range, generatedAt: new Date().toISOString(),
-    tradePermission: "NO_TRADE", executionAllowed: false, executionMode: "DISABLED",
-    limitations: [
-      "Broker analysis uses stored Exness MT5 XAUUSDm data.",
-      `Only closed ${interval} broker candles are used for this analysis.`,
-      "Historical coverage depends on candles actually uploaded by the MT5 terminal.",
-      "The Worker does not synthesize missing candles or substitute external spot prices.",
-      "Market signals are rule-based technical observations, not guaranteed predictions.",
-      "The data-quality score is not a probability of profit.",
-      "Spread, slippage and execution conditions can change after analysis.",
-      "Automatic trade execution is disabled."
-    ]
+    support: Math.min(...sample.map(c => c.low)),
+    resistance: Math.max(...sample.map(c => c.high))
   };
 }
 
-// ==================================================
-// ANALYSIS HISTORY
-// ==================================================
-
-async function saveAnalysisHistory(env, userUid, analysis, type = "TECHNICAL") {
-  requireDatabase(env);
-  if (!userUid) throw new Error("Authenticated user is required to save analysis.");
-
-  const id = randomHex(16);
-  const generatedAt = analysis.generatedAt || new Date().toISOString();
-  const signal = String(analysis.signal || analysis.action || "WAIT").toUpperCase();
-  const safeSignal = ["BUY", "SELL", "WAIT"].includes(signal) ? signal : "WAIT";
-
-  await env.BOT_DB.prepare(`
-    INSERT INTO analysis_history
-    (id, user_uid, symbol, timeframe, "range", signal, trend, analysis_json, created_at)
-    VALUES (?, ?, 'XAUUSDm', ?, ?, ?, ?, ?, ?)
-  `).bind(
-    id, userUid, analysis.timeframe || analysis.interval || null,
-    analysis.range || null, safeSignal, analysis.trend || null,
-    JSON.stringify({ type, ...analysis, signal: safeSignal, tradePermission: "NO_TRADE", executionAllowed: false }),
-    generatedAt
-  ).run();
-
-  return { id, saved: true, createdAt: generatedAt };
-}
-
-async function getAnalysisHistory(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const url = new URL(request.url);
-  const requestedLimit = Number(url.searchParams.get("limit") || 20);
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(MAX_HISTORY_ITEMS, Math.max(1, Math.floor(requestedLimit))) : 20;
-
-  const result = await env.BOT_DB.prepare(`
-    SELECT id, symbol, timeframe, "range", signal, trend, analysis_json, created_at
-    FROM analysis_history WHERE user_uid = ? ORDER BY created_at DESC LIMIT ?
-  `).bind(user.sub, limit).all();
-
-  const history = (result.results || []).map(row => {
-    let analysis = null;
-    try { analysis = JSON.parse(row.analysis_json); } catch { analysis = null; }
+function calculateCandleStructure(candles) {
+  if (candles.length < 3) {
     return {
-      id: row.id, symbol: row.symbol, timeframe: row.timeframe,
-      range: row.range, signal: row.signal, trend: row.trend,
-      createdAt: row.created_at, analysis
+      direction: "UNKNOWN",
+      bullishEngulfing: false,
+      bearishEngulfing: false
     };
-  });
-  return json({ success: true, count: history.length, history });
+  }
+
+  const previous = candles[candles.length - 2];
+  const current = candles[candles.length - 1];
+
+  const previousBullish = previous.close > previous.open;
+  const previousBearish = previous.close < previous.open;
+  const currentBullish = current.close > current.open;
+  const currentBearish = current.close < current.open;
+
+  const bullishEngulfing =
+    previousBearish &&
+    currentBullish &&
+    current.open <= previous.close &&
+    current.close >= previous.open;
+
+  const bearishEngulfing =
+    previousBullish &&
+    currentBearish &&
+    current.open >= previous.close &&
+    current.close <= previous.open;
+
+  return {
+    direction: currentBullish
+      ? "BULLISH"
+      : currentBearish
+        ? "BEARISH"
+        : "NEUTRAL",
+    bullishEngulfing,
+    bearishEngulfing
+  };
 }
 
-async function getAnalysisHistoryItem(request, env, id) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const row = await env.BOT_DB.prepare(`
-    SELECT id, symbol, timeframe, "range", signal, trend, analysis_json, created_at
-    FROM analysis_history WHERE id = ? AND user_uid = ?
-  `).bind(id, user.sub).first();
+function calculateTimeframeIndicators(candles, timeframe) {
+  const validation = validateClosedCandles(candles, timeframe);
 
-  if (!row) return errorResponse("Analysis history item was not found.", 404);
-  let analysis;
-  try { analysis = JSON.parse(row.analysis_json); }
-  catch { return errorResponse("Saved analysis data could not be decoded.", 500); }
+  if (!validation.valid) {
+    return {
+      valid: false,
+      timeframe,
+      reason: validation.reason
+    };
+  }
 
-  return json({
-    success: true,
-    item: {
-      id: row.id, symbol: row.symbol, timeframe: row.timeframe,
-      range: row.range, signal: row.signal, trend: row.trend,
-      createdAt: row.created_at, analysis
+  const closes = candles.map(c => c.close);
+  const ema20 = ema(closes, 20);
+  const ema50 = ema(closes, 50);
+  const rsi14 = rsi(closes, 14);
+  const atr14 = atr(candles, 14);
+  const sr = calculateSupportResistance(candles);
+  const structure = calculateCandleStructure(candles);
+
+  const latest = candles[candles.length - 1];
+
+  if ([ema20, ema50, rsi14, atr14].some(v =>
+    v === null || !Number.isFinite(v)
+  )) {
+    return {
+      valid: false,
+      timeframe,
+      reason: "Unable to calculate all required indicators."
+    };
+  }
+
+  let trend = "SIDEWAYS";
+
+  if (ema20 > ema50 && latest.close > ema20) {
+    trend = "BULLISH";
+  } else if (ema20 < ema50 && latest.close < ema20) {
+    trend = "BEARISH";
+  }
+
+  return {
+    valid: true,
+    timeframe,
+    candleCount: candles.length,
+    latestCandleTime: latest.time,
+    price: latest.close,
+    ema20,
+    ema50,
+    rsi14,
+    atr14,
+    support: sr.support,
+    resistance: sr.resistance,
+    trend,
+    structure,
+    latestSpread: latest.spread
+  };
+}
+
+// ============================================================
+// END OF PART 1
+// CONTINUE DIRECTLY WITH PART 2.
+// Do not add another export or fetch handler between parts.
+// ============================================================
+
+// ============================================================
+// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
+// PART 2 OF 3
+// Strategy, Gemini confirmation, risk management,
+// daily risk tracking and trade-command queue.
+// Append directly after Part 1.
+// ============================================================
+
+// ------------------------------------------------------------
+// MULTI-TIMEFRAME STRATEGY
+// ------------------------------------------------------------
+
+async function getBrokerMarketData(db, device, timeframe, limit = 500) {
+  const candles = await getLatestBrokerCandles(
+    db,
+    device,
+    timeframe,
+    limit
+  );
+
+  const indicators = calculateTimeframeIndicators(
+    candles,
+    timeframe
+  );
+
+  return { candles, indicators };
+}
+
+function buildTechnicalCandidate(data) {
+  const m5 = data["5m"]?.indicators;
+  const m15 = data["15m"]?.indicators;
+  const m30 = data["30m"]?.indicators;
+
+  if (![m5, m15, m30].every(item => item?.valid)) {
+    return {
+      signal: "WAIT",
+      reason: "One or more required timeframes are invalid."
+    };
+  }
+
+  const bullishAlignment =
+    m5.trend === "BULLISH" &&
+    m15.trend === "BULLISH" &&
+    m30.trend === "BULLISH";
+
+  const bearishAlignment =
+    m5.trend === "BEARISH" &&
+    m15.trend === "BEARISH" &&
+    m30.trend === "BEARISH";
+
+  if (!bullishAlignment && !bearishAlignment) {
+    return {
+      signal: "WAIT",
+      reason: "M5, M15 and M30 trends are not aligned."
+    };
+  }
+
+  const direction = bullishAlignment ? "BUY" : "SELL";
+
+  if (direction === "BUY") {
+    if (m15.rsi14 < 50 || m15.rsi14 > 68) {
+      return {
+        signal: "WAIT",
+        reason: "M15 RSI is outside the permitted BUY range."
+      };
     }
-  });
+
+    if (m5.rsi14 < 45 || m5.rsi14 > 72) {
+      return {
+        signal: "WAIT",
+        reason: "M5 RSI does not confirm bullish momentum."
+      };
+    }
+
+    if (
+      m5.structure.direction !== "BULLISH" &&
+      !m5.structure.bullishEngulfing
+    ) {
+      return {
+        signal: "WAIT",
+        reason: "M5 candle structure does not confirm BUY."
+      };
+    }
+  }
+
+  if (direction === "SELL") {
+    if (m15.rsi14 < 32 || m15.rsi14 > 50) {
+      return {
+        signal: "WAIT",
+        reason: "M15 RSI is outside the permitted SELL range."
+      };
+    }
+
+    if (m5.rsi14 < 28 || m5.rsi14 > 55) {
+      return {
+        signal: "WAIT",
+        reason: "M5 RSI does not confirm bearish momentum."
+      };
+    }
+
+    if (
+      m5.structure.direction !== "BEARISH" &&
+      !m5.structure.bearishEngulfing
+    ) {
+      return {
+        signal: "WAIT",
+        reason: "M5 candle structure does not confirm SELL."
+      };
+    }
+  }
+
+  const price = m5.price;
+  const atrValue = m15.atr14;
+
+  if (!Number.isFinite(price) || !Number.isFinite(atrValue) || atrValue <= 0) {
+    return {
+      signal: "WAIT",
+      reason: "Invalid market price or ATR."
+    };
+  }
+
+  const stopDistance = atrValue * 1.5;
+
+  const entryReference = price;
+  const stopLoss = direction === "BUY"
+    ? entryReference - stopDistance
+    : entryReference + stopDistance;
+
+  const minimumRR = 2.0;
+  const takeProfit = direction === "BUY"
+    ? entryReference + stopDistance * minimumRR
+    : entryReference - stopDistance * minimumRR;
+
+  const support = m15.support;
+  const resistance = m15.resistance;
+
+  // Avoid buying directly into nearby resistance or selling
+  // directly into nearby support.
+  const proximity = atrValue * 0.25;
+
+  if (
+    direction === "BUY" &&
+    resistance !== null &&
+    resistance > entryReference &&
+    resistance - entryReference < proximity
+  ) {
+    return {
+      signal: "WAIT",
+      reason: "Price is too close to M15 resistance."
+    };
+  }
+
+  if (
+    direction === "SELL" &&
+    support !== null &&
+    support < entryReference &&
+    entryReference - support < proximity
+  ) {
+    return {
+      signal: "WAIT",
+      reason: "Price is too close to M15 support."
+    };
+  }
+
+  return {
+    signal: direction,
+    reason: "M5, M15 and M30 trend and momentum conditions aligned.",
+    entryReference,
+    stopLoss,
+    takeProfit,
+    stopDistance,
+    riskReward: minimumRR,
+    atr: atrValue,
+    strategyVersion: STRATEGY_VERSION,
+    timeframeSummary: {
+      "5m": {
+        trend: m5.trend,
+        rsi: round(m5.rsi14, 2),
+        structure: m5.structure.direction
+      },
+      "15m": {
+        trend: m15.trend,
+        rsi: round(m15.rsi14, 2)
+      },
+      "30m": {
+        trend: m30.trend,
+        rsi: round(m30.rsi14, 2)
+      }
+    }
+  };
 }
 
-// ==================================================
-// GEMINI AI
-// ==================================================
+// ------------------------------------------------------------
+// GEMINI CONFIRMATION
+// Gemini can only CONFIRM or REJECT a technical candidate.
+// It cannot change entry, SL, TP or lot size.
+// ------------------------------------------------------------
 
-async function callGemini(model, apiKey, prompt) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+function extractGeminiText(response) {
+  const parts = response?.candidates?.[0]?.content?.parts || [];
+  return parts.map(part => part.text || "").join("\n").trim();
+}
+
+function parseGeminiDecision(raw) {
+  if (!raw) {
+    throw new Error("Gemini returned an empty response.");
+  }
+
+  const cleaned = raw
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  let parsed;
+
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+
+    if (start < 0 || end <= start) {
+      throw new Error("Gemini response was not valid JSON.");
+    }
+
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  }
+
+  const decision = String(parsed.decision || "").toUpperCase();
+
+  if (!["CONFIRM", "REJECT"].includes(decision)) {
+    throw new Error("Gemini returned an invalid decision.");
+  }
+
+  const reason = String(parsed.reason || "").slice(0, 500);
+
+  return { decision, reason };
+}
+
+async function callGemini(env, prompt) {
+  if (!env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is not configured.");
+  }
+
   let lastError = null;
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (const model of modelList(env)) {
     try {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
-        })
-      });
+      const url =
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
 
-      if (response.ok) {
-        const result = await response.json();
-        const text = result?.candidates?.[0]?.content?.parts
-          ?.map(part => part.text || "").join("\n").trim();
-        if (!text) throw new Error("Gemini returned an empty response.");
-        return { success: true, model, text };
+      const response = await fetchJSON(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            role: "user",
+            parts: [{ text: prompt }]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+            maxOutputTokens: 300
+          }
+        })
+      }, 20000);
+
+      const text = extractGeminiText(response);
+
+      if (!text) {
+        throw new Error("Gemini returned no text.");
       }
 
-      const detail = await response.text();
-      lastError = new Error(`Gemini HTTP ${response.status}: ${detail.slice(0, 250)}`);
-      if (![429, 500, 502, 503, 504].includes(response.status)) break;
+      return {
+        model,
+        raw: text,
+        decision: parseGeminiDecision(text)
+      };
     } catch (error) {
       lastError = error;
     }
-    if (attempt < 2) await sleep(1000 * attempt);
   }
-  throw lastError || new Error("Gemini request failed.");
+
+  throw lastError || new Error("All Gemini models failed.");
 }
 
-async function runGemini(env, prompt) {
-  if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY secret is missing.");
-  const models = modelList(env);
-  const failures = [];
-  for (const model of models) {
-    try {
-      const result = await callGemini(model, env.GEMINI_API_KEY, prompt);
-      return { ...result, fallbackUsed: model !== models[0] };
-    } catch (error) {
-      failures.push(`${model}: ${error.message}`);
-    }
-  }
-  throw new Error("All Gemini models failed: " + failures.join(" | "));
-}
-
-async function handleAI(request, env) {
-  if (!env.GEMINI_API_KEY) return errorResponse("Gemini API key is not configured.", 503);
-
-  let user, body;
-  try { user = await getAuthenticatedUser(request); }
-  catch (error) { return errorResponse(`Authentication failed: ${error.message}`, 401); }
-  try { body = await readJsonBody(request); }
-  catch (error) { return errorResponse(error.message, 400); }
-
-  const interval = normalizeTimeframe(body.interval || "15m");
-  const range = normalizeRange(body.range || "2d");
-  if (!interval || !range) return errorResponse("Unsupported interval or historical range.", 400);
-
-  try {
-    const candleData = await getBrokerMarketData(env, user.sub, interval, range, { forAnalysis: true });
-    const technicalAnalysis = calculateAnalysis(candleData, interval, range);
-    const prompt = `
-You are the AI interpretation component of mentor_forexbot.
-The system focuses exclusively on Gold, specifically Exness XAUUSDm.
-
-STRICT RULES:
-- Use only the supplied broker technical analysis.
-- Never invent prices, candles, indicators, news or economic events.
-- Never claim that a disconnected broker is connected.
-- Never treat external XAUS prices as Exness broker prices.
-- Never recommend executing a trade.
-- Trade permission is always NO_TRADE.
-- Never promise profitable trades.
-- Never call a data-quality score a win probability.
-- Explain missing or stale data clearly.
-- Automatic trade execution is disabled.
-
-Explain:
-1. Gold technical trend.
-2. EMA20 and EMA50.
-3. RSI and ATR.
-4. Support and resistance.
-5. Broker quote and candle freshness.
-6. BUY, SELL or WAIT observation, if any.
-7. Why execution is not authorized.
-8. Risk and invalidation conditions.
-9. Limitations of the available broker data.
-
-ANALYSIS DATA:
-${JSON.stringify(technicalAnalysis)}
-`;
-    const result = await runGemini(env, prompt);
-    const generatedAt = new Date().toISOString();
-    const aiAssessment = {
-      type: "AI", symbol: "XAUUSDm", timeframe: interval, range,
-      signal: technicalAnalysis.signal, action: technicalAnalysis.action,
-      trend: technicalAnalysis.trend, tradePermission: "NO_TRADE",
-      executionAllowed: false, model: result.model,
-      fallbackUsed: result.fallbackUsed, analysis: result.text,
-      technicalAnalysis, generatedAt
+async function confirmWithGemini(env, candidate, marketData) {
+  if (!["BUY", "SELL"].includes(candidate.signal)) {
+    return {
+      approved: false,
+      reason: "No valid technical candidate."
     };
+  }
 
-    let historyRecord;
-    try {
-      historyRecord = await saveAnalysisHistory(env, user.sub, aiAssessment, "AI");
-    } catch (historyError) {
-      return json({
-        success: true, model: result.model, fallbackUsed: result.fallbackUsed,
-        enforcedAction: technicalAnalysis.action, tradePermission: "NO_TRADE",
-        executionAllowed: false, analysis: result.text, technicalAnalysis,
-        generatedAt, historySaved: false, historyError: historyError.message
-      });
+  const summary = {
+    symbol: SYMBOL,
+    candidate: candidate.signal,
+    strategyVersion: candidate.strategyVersion,
+    entryReference: round(candidate.entryReference, 3),
+    stopLoss: round(candidate.stopLoss, 3),
+    takeProfit: round(candidate.takeProfit, 3),
+    riskReward: candidate.riskReward,
+    timeframes: candidate.timeframeSummary,
+    latestPrices: {
+      "5m": round(marketData["5m"].indicators.price, 3),
+      "15m": round(marketData["15m"].indicators.price, 3),
+      "30m": round(marketData["30m"].indicators.price, 3)
     }
-
-    return json({
-      success: true, model: result.model, fallbackUsed: result.fallbackUsed,
-      enforcedAction: technicalAnalysis.action, tradePermission: "NO_TRADE",
-      executionAllowed: false, analysis: result.text, technicalAnalysis,
-      generatedAt, historySaved: true, historyId: historyRecord.id
-    });
-  } catch (error) {
-    return errorResponse(error.message, 503);
-  }
-}
-
-// ==================================================// ==================================================
-// MT5 HEARTBEAT AND TELEMETRY
-// ==================================================
-
-async function mt5Heartbeat(request, env) {
-  const device = await getAuthenticatedDevice(request, env);
-  let body;
-  try { body = await readJsonBody(request); }
-  catch (error) { return errorResponse(error.message, 400); }
-
-  const allowedModes = ["DEMO", "REAL", "CONTEST", "UNKNOWN"];
-  const accountTradeMode = String(body.accountTradeMode || "UNKNOWN").toUpperCase();
-  if (!allowedModes.includes(accountTradeMode)) return errorResponse("Invalid account trade mode.", 400);
-
-  const accountCurrency = body.accountCurrency == null
-    ? null : String(body.accountCurrency).trim().toUpperCase();
-  if (accountCurrency !== null && !/^[A-Z]{3,8}$/.test(accountCurrency)) {
-    return errorResponse("Invalid account currency.", 400);
-  }
-
-  const numericFields = [
-    "accountBalance", "accountEquity", "bid", "ask", "digits", "point",
-    "tickSize", "tickValue", "volumeMin", "volumeMax", "volumeStep",
-    "stopsLevel", "freezeLevel", "spreadPoints"
-  ];
-  const values = {};
-  for (const field of numericFields) {
-    const raw = body[field];
-    values[field] = raw === undefined || raw === null ? null : number(raw);
-    if (raw !== undefined && raw !== null && values[field] === null) {
-      return errorResponse(`Invalid numeric field: ${field}`, 400);
-    }
-  }
-
-  if (values.accountBalance !== null && values.accountBalance < 0) return errorResponse("Invalid account balance.", 400);
-  if (values.accountEquity !== null && values.accountEquity < 0) return errorResponse("Invalid account equity.", 400);
-  if (values.bid !== null && values.bid <= 0) return errorResponse("Invalid Gold Bid price.", 400);
-  if (values.ask !== null && values.ask <= 0) return errorResponse("Invalid Gold Ask price.", 400);
-  if (values.bid !== null && values.ask !== null && values.ask < values.bid) {
-    return errorResponse("Gold Ask cannot be below Bid.", 400);
-  }
-
-  let quoteTime = null, quoteAgeSeconds = null;
-  if (body.quoteTime !== undefined && body.quoteTime !== null) {
-    quoteTime = String(body.quoteTime).trim();
-    const parsedTime = Date.parse(quoteTime);
-    if (!Number.isFinite(parsedTime)) return errorResponse("Invalid quote timestamp.", 400);
-    quoteAgeSeconds = Math.floor((Date.now() - parsedTime) / 1000);
-    if (quoteAgeSeconds < -60) return errorResponse("Quote timestamp is in the future.", 400);
-  }
-
-  const symbol = String(body.symbol || device.symbol);
-  if (symbol !== "XAUUSDm" || symbol !== device.symbol) {
-    return errorResponse("Only the paired XAUUSDm symbol is accepted.", 400);
-  }
-
-  const symbolTradeAllowed = body.symbolTradeAllowed === true;
-  const telemetry = {
-    accountTradeMode, accountCurrency,
-    accountBalance: values.accountBalance, accountEquity: values.accountEquity,
-    accountCompany: String(body.accountCompany || body.broker || "").slice(0, 100),
-    accountServer: String(body.accountServer || body.server || "").slice(0, 100),
-    symbol, symbolTradeAllowed, bid: values.bid, ask: values.ask,
-    quoteTime, quoteAgeSeconds, digits: values.digits, point: values.point,
-    tickSize: values.tickSize, tickValue: values.tickValue,
-    volumeMin: values.volumeMin, volumeMax: values.volumeMax,
-    volumeStep: values.volumeStep, stopsLevel: values.stopsLevel,
-    freezeLevel: values.freezeLevel, spreadPoints: values.spreadPoints,
-    receivedAt: new Date().toISOString()
   };
 
-  const telemetryReceived = telemetry.accountTradeMode !== "UNKNOWN" &&
-    telemetry.accountBalance !== null && telemetry.accountEquity !== null &&
-    telemetry.bid !== null && telemetry.ask !== null && telemetry.quoteTime !== null;
-  const quoteFresh = quoteAgeSeconds !== null && quoteAgeSeconds >= 0 &&
-    quoteAgeSeconds <= MAX_TELEMETRY_AGE_SECONDS;
-  const telemetryStatus = !telemetryReceived ? "INCOMPLETE" :
-    quoteFresh ? "RECEIVED" : "STALE_QUOTE";
+  const prompt = `
+You are the confirmation layer of an automated XAUUSDm trading system.
 
-  const update = await env.BOT_DB.prepare(`
-    UPDATE bot_devices SET
-      last_seen = CURRENT_TIMESTAMP, account_trade_mode = ?,
-      account_currency = ?, account_balance = ?, account_equity = ?,
-      quote_bid = ?, quote_ask = ?, quote_time = ?,
-      symbol_trade_allowed = ?, last_status_json = ?
-    WHERE id = ? AND user_uid = ? AND status = 'paired'
-  `).bind(
-    telemetry.accountTradeMode, telemetry.accountCurrency,
-    telemetry.accountBalance, telemetry.accountEquity,
-    telemetry.bid, telemetry.ask, telemetry.quoteTime,
-    symbolTradeAllowed ? 1 : 0, JSON.stringify(telemetry),
-    device.id, device.user_uid
-  ).run();
+Your task is ONLY to confirm or reject the supplied technical candidate.
 
-  if (!update.meta || update.meta.changes !== 1) {
-    return errorResponse("Telemetry could not be saved for the paired device.", 500);
+You must:
+- Check whether the supplied multi-timeframe evidence is directionally coherent.
+- Reject contradictory, weak or unclear evidence.
+- Never create a new trade.
+- Never change the direction.
+- Never calculate or change entry, stop-loss, take-profit or lot size.
+- Never override risk controls.
+- Never claim certainty or guaranteed profit.
+
+Return JSON only:
+{
+  "decision": "CONFIRM" or "REJECT",
+  "reason": "brief explanation"
+}
+
+Technical candidate:
+${JSON.stringify(summary)}
+`;
+
+  const result = await callGemini(env, prompt);
+
+  return {
+    approved: result.decision.decision === "CONFIRM",
+    decision: result.decision.decision,
+    reason: result.decision.reason,
+    model: result.model
+  };
+}
+
+// ------------------------------------------------------------
+// BROKER TELEMETRY VALIDATION
+// ------------------------------------------------------------
+
+function validateDemoAccount(device) {
+  const mode = String(device.account_trade_mode || "")
+    .trim()
+    .toUpperCase();
+
+  return mode === "DEMO";
+}
+
+function getBrokerMetrics(device) {
+  const status = parseStatusJson(device);
+
+  return {
+    digits: number(status.digits),
+    point: number(status.point),
+    tickSize: number(status.tickSize ?? status.tradeTickSize),
+    tickValue: number(status.tickValue ?? status.tradeTickValue),
+    volumeMin: number(status.volumeMin ?? status.volume_min),
+    volumeMax: number(status.volumeMax ?? status.volume_max),
+    volumeStep: number(status.volumeStep ?? status.volume_step),
+    stopsLevel: number(status.stopsLevel ?? status.tradeStopsLevel, 0),
+    freezeLevel: number(status.freezeLevel ?? status.tradeFreezeLevel, 0),
+    spreadPoints: number(status.spreadPoints),
+    symbolTradeAllowed:
+      number(device.symbol_trade_allowed, 0) === 1,
+    accountTradeAllowed:
+      status.accountTradeAllowed === true ||
+      number(status.accountTradeAllowed, 0) === 1
+  };
+}
+
+// ------------------------------------------------------------
+// POSITION SIZE CALCULATION
+// Uses tick size and tick value from MT5 telemetry.
+// EA must independently verify using OrderCalcProfit.
+// ------------------------------------------------------------
+
+function normalizeVolume(volume, metrics) {
+  const min = metrics.volumeMin;
+  const max = metrics.volumeMax;
+  const step = metrics.volumeStep;
+
+  if (
+    min === null || max === null || step === null ||
+    min <= 0 || max < min || step <= 0
+  ) {
+    return null;
   }
 
-  const settings = await env.BOT_DB.prepare(`
-    SELECT automation_enabled, execution_mode, risk_percent,
-      daily_loss_limit_percent, max_open_positions, minimum_risk_reward
-    FROM bot_settings WHERE user_uid = ?
-  `).bind(device.user_uid).first();
+  const floored = Math.floor((volume + 1e-10) / step) * step;
 
-  const connection = await getBrokerConnectionStatus(env, device.user_uid);
+  // Never round upward to the broker minimum if that would
+  // exceed the permitted cash-risk budget.
+  if (floored < min) return null;
+
+  const bounded = Math.min(max, floored);
+  const precision = Math.max(0, Math.min(8,
+    (String(step).split(".")[1] || "").length
+  ));
+
+  return Number(bounded.toFixed(precision));
+}
+
+function calculatePositionSize({
+  equity,
+  riskPercent,
+  entry,
+  stopLoss,
+  metrics
+}) {
+  const tickSize = metrics.tickSize;
+  const tickValue = metrics.tickValue;
+
+  if (
+    !Number.isFinite(equity) || equity <= 0 ||
+    !Number.isFinite(tickSize) || tickSize <= 0 ||
+    !Number.isFinite(tickValue) || tickValue <= 0
+  ) {
+    return {
+      valid: false,
+      reason: "Missing or invalid broker tick-value information."
+    };
+  }
+
+  const stopDistance = Math.abs(entry - stopLoss);
+
+  if (stopDistance <= 0) {
+    return {
+      valid: false,
+      reason: "Stop-loss distance is invalid."
+    };
+  }
+
+  const cashRisk = equity * (riskPercent / 100);
+  const lossPerLot = (stopDistance / tickSize) * tickValue;
+
+  if (!Number.isFinite(lossPerLot) || lossPerLot <= 0) {
+    return {
+      valid: false,
+      reason: "Unable to calculate estimated loss per lot."
+    };
+  }
+
+  const rawVolume = cashRisk / lossPerLot;
+  const volume = normalizeVolume(rawVolume, metrics);
+
+  if (volume === null) {
+    return {
+      valid: false,
+      reason: "Calculated volume is below broker minimum or invalid."
+    };
+  }
+
+  const estimatedRisk = volume * lossPerLot;
+
+  if (estimatedRisk > cashRisk * 1.001) {
+    return {
+      valid: false,
+      reason: "Rounded volume exceeds the risk budget."
+    };
+  }
+
+  return {
+    valid: true,
+    volume,
+    cashRisk: round(cashRisk, 2),
+    estimatedRisk: round(estimatedRisk, 2),
+    lossPerLot: round(lossPerLot, 2),
+    stopDistance
+  };
+}
+
+// ------------------------------------------------------------
+// DAILY RISK RECORD
+// ------------------------------------------------------------
+
+function utcTradingDay() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function getOrCreateDailyRisk(db, device) {
+  const day = utcTradingDay();
+
+  let record = await db.prepare(`
+    SELECT *
+    FROM bot_daily_risk
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND trading_day = ?
+  `).bind(device.user_uid, device.id, day).first();
+
+  if (record) return record;
+
+  const equity = number(device.account_equity, 0);
+
+  await db.prepare(`
+    INSERT OR IGNORE INTO bot_daily_risk (
+      user_uid,
+      device_id,
+      trading_day,
+      starting_equity,
+      current_equity,
+      updated_at
+    ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `).bind(
+    device.user_uid,
+    device.id,
+    day,
+    equity,
+    equity
+  ).run();
+
+  record = await db.prepare(`
+    SELECT *
+    FROM bot_daily_risk
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND trading_day = ?
+  `).bind(device.user_uid, device.id, day).first();
+
+  return record;
+}
+
+async function updateDailyRisk(db, device) {
+  const record = await getOrCreateDailyRisk(db, device);
+
+  await db.prepare(`
+    UPDATE bot_daily_risk
+    SET current_equity = ?,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND trading_day = ?
+  `).bind(
+    number(device.account_equity, 0),
+    device.user_uid,
+    device.id,
+    utcTradingDay()
+  ).run();
+
+  return record;
+}
+
+function calculateDailyDrawdown(record, currentEquity) {
+  const starting = number(record?.starting_equity, 0);
+
+  if (starting <= 0) {
+    return {
+      valid: false,
+      reason: "Daily starting equity is unavailable."
+    };
+  }
+
+  const drawdown = Math.max(
+    0,
+    ((starting - currentEquity) / starting) * 100
+  );
+
+  return {
+    valid: true,
+    startingEquity: starting,
+    currentEquity,
+    drawdownPercent: round(drawdown, 3)
+  };
+}
+
+// ------------------------------------------------------------
+// OPEN POSITION / PENDING COMMAND CHECKS
+// ------------------------------------------------------------
+
+async function countOpenTradeReports(db, device) {
+  const result = await db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM trade_reports
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND symbol = ?
+      AND UPPER(status) IN ('OPEN', 'PLACED', 'EXECUTED')
+  `).bind(
+    device.user_uid,
+    device.id,
+    SYMBOL
+  ).first();
+
+  return number(result?.total, 0);
+}
+
+async function hasActiveCommand(db, device) {
+  const result = await db.prepare(`
+    SELECT id
+    FROM trade_commands
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND status IN ('PENDING', 'RECEIVED')
+      AND expires_at > ?
+    LIMIT 1
+  `).bind(
+    device.user_uid,
+    device.id,
+    isoNow()
+  ).first();
+
+  return Boolean(result);
+}
+
+// ------------------------------------------------------------
+// DETERMINISTIC RISK ENGINE
+// ------------------------------------------------------------
+
+async function evaluateTradeRisk({
+  db,
+  device,
+  settings,
+  candidate
+}) {
+  if (!validateDemoAccount(device)) {
+    return {
+      approved: false,
+      reason: "Execution is restricted to DEMO accounts."
+    };
+  }
+
+  const connection = getBrokerConnectionStatus(device);
+
+  if (!connection.connected) {
+    return {
+      approved: false,
+      reason: "MT5 device is not connected."
+    };
+  }
+
+  if (!connection.quoteFresh) {
+    return {
+      approved: false,
+      reason: "Broker quote is stale."
+    };
+  }
+
+  const metrics = getBrokerMetrics(device);
+
+  if (!metrics.symbolTradeAllowed || !metrics.accountTradeAllowed) {
+    return {
+      approved: false,
+      reason: "Broker or symbol trading permission is disabled."
+    };
+  }
+
+  if (
+    metrics.spreadPoints === null ||
+    metrics.spreadPoints > MAX_SPREAD_POINTS
+  ) {
+    return {
+      approved: false,
+      reason: "Spread is missing or exceeds the configured limit."
+    };
+  }
+
+  const equity = number(device.account_equity);
+  const balance = number(device.account_balance);
+  const bid = number(device.quote_bid);
+  const ask = number(device.quote_ask);
+
+  if (
+    equity === null || balance === null ||
+    equity <= 0 || balance <= 0 ||
+    bid === null || ask === null ||
+    bid <= 0 || ask <= bid
+  ) {
+    return {
+      approved: false,
+      reason: "Broker account or quote telemetry is invalid."
+    };
+  }
+
+  const riskPercent = clamp(
+    number(settings.risk_percent, DEFAULT_SETTINGS.risk_percent),
+    0.01,
+    MAX_RISK_PERCENT
+  );
+
+  const dailyLossLimit = clamp(
+    number(
+      settings.daily_loss_limit_percent,
+      DEFAULT_SETTINGS.daily_loss_limit_percent
+    ),
+    0.1,
+    MAX_DAILY_LOSS_PERCENT
+  );
+
+  const maxPositions = clamp(
+    Math.floor(number(settings.max_open_positions, 1)),
+    1,
+    1
+  );
+
+  const minimumRR = Math.max(
+    1.5,
+    number(settings.minimum_risk_reward, 1.5)
+  );
+
+  const dailyRecord = await getOrCreateDailyRisk(db, device);
+  await updateDailyRisk(db, device);
+
+  const daily = calculateDailyDrawdown(dailyRecord, equity);
+
+  if (!daily.valid) {
+    return {
+      approved: false,
+      reason: daily.reason
+    };
+  }
+
+  if (daily.drawdownPercent >= dailyLossLimit) {
+    return {
+      approved: false,
+      reason: "Daily loss limit has been reached."
+    };
+  }
+
+  const openPositions = await countOpenTradeReports(db, device);
+
+  if (openPositions >= maxPositions) {
+    return {
+      approved: false,
+      reason: "Maximum open-position limit reached."
+    };
+  }
+
+  if (await hasActiveCommand(db, device)) {
+    return {
+      approved: false,
+      reason: "An active trade command already exists."
+    };
+  }
+
+  if (!["BUY", "SELL"].includes(candidate.signal)) {
+    return {
+      approved: false,
+      reason: "Candidate direction is invalid."
+    };
+  }
+
+  // BUY enters at ask; SELL enters at bid.
+  const entry = candidate.signal === "BUY" ? ask : bid;
+  const stopLoss = number(candidate.stopLoss);
+  const takeProfit = number(candidate.takeProfit);
+
+  if (
+    stopLoss === null || takeProfit === null ||
+    stopLoss <= 0 || takeProfit <= 0
+  ) {
+    return {
+      approved: false,
+      reason: "Stop-loss or take-profit is invalid."
+    };
+  }
+
+  const stopDistance = Math.abs(entry - stopLoss);
+  const targetDistance = Math.abs(takeProfit - entry);
+
+  if (stopDistance <= 0 || targetDistance <= 0) {
+    return {
+      approved: false,
+      reason: "Invalid entry, stop-loss or take-profit distance."
+    };
+  }
+
+  const actualRR = targetDistance / stopDistance;
+
+  if (actualRR < minimumRR) {
+    return {
+      approved: false,
+      reason: "Trade does not meet minimum risk-to-reward."
+    };
+  }
+
+  if (
+    candidate.signal === "BUY" &&
+    !(stopLoss < entry && takeProfit > entry)
+  ) {
+    return {
+      approved: false,
+      reason: "BUY price levels are inconsistent."
+    };
+  }
+
+  if (
+    candidate.signal === "SELL" &&
+    !(stopLoss > entry && takeProfit < entry)
+  ) {
+    return {
+      approved: false,
+      reason: "SELL price levels are inconsistent."
+    };
+  }
+
+  const point = metrics.point;
+  const digits = metrics.digits;
+
+  if (
+    point === null || point <= 0 ||
+    digits === null || digits < 0 || digits > 10
+  ) {
+    return {
+      approved: false,
+      reason: "Broker symbol precision information is missing."
+    };
+  }
+
+  const minimumStopPoints = Math.max(
+    metrics.stopsLevel || 0,
+    metrics.freezeLevel || 0
+  );
+
+  if (stopDistance / point < minimumStopPoints) {
+    return {
+      approved: false,
+      reason: "Stop-loss is inside the broker minimum distance."
+    };
+  }
+
+  const sizing = calculatePositionSize({
+    equity,
+    riskPercent,
+    entry,
+    stopLoss,
+    metrics
+  });
+
+  if (!sizing.valid) {
+    return {
+      approved: false,
+      reason: sizing.reason
+    };
+  }
+
+  return {
+    approved: true,
+    symbol: SYMBOL,
+    direction: candidate.signal,
+    volume: sizing.volume,
+    entryReference: round(entry, digits),
+    stopLoss: round(stopLoss, digits),
+    takeProfit: round(takeProfit, digits),
+    riskPercent,
+    riskAmount: sizing.cashRisk,
+    estimatedRisk: sizing.estimatedRisk,
+    riskReward: round(actualRR, 2),
+    equity,
+    balance,
+    spreadPoints: metrics.spreadPoints,
+    dailyDrawdownPercent: daily.drawdownPercent,
+    strategyVersion: STRATEGY_VERSION
+  };
+}
+
+// ------------------------------------------------------------
+// TRADE COMMAND CREATION
+// Only called after technical, AI and risk approval.
+// ------------------------------------------------------------
+
+async function createTradeCommand(db, device, risk, candidate, ai) {
+  const commandId = randomHex(16);
+  const now = new Date();
+  const expires = new Date(
+    now.getTime() + COMMAND_EXPIRY_SECONDS * 1000
+  );
+
+  const payload = {
+    commandId,
+    symbol: SYMBOL,
+    action: "OPEN_MARKET",
+    direction: risk.direction,
+    volume: risk.volume,
+    entryReference: risk.entryReference,
+    stopLoss: risk.stopLoss,
+    takeProfit: risk.takeProfit,
+    riskAmount: risk.riskAmount,
+    riskPercent: risk.riskPercent,
+    riskReward: risk.riskReward,
+    strategyVersion: STRATEGY_VERSION,
+    technicalReason: candidate.reason,
+    aiReason: ai.reason,
+    aiModel: ai.model,
+    createdAt: now.toISOString(),
+    expiresAt: expires.toISOString(),
+    accountMode: "DEMO"
+  };
+
+  const insert = await db.prepare(`
+    INSERT INTO trade_commands (
+      id,
+      user_uid,
+      device_id,
+      command_type,
+      payload,
+      status,
+      created_at,
+      expires_at
+    )
+    SELECT ?, ?, ?, 'OPEN_MARKET', ?, 'PENDING', ?, ?
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM trade_commands
+      WHERE user_uid = ?
+        AND device_id = ?
+        AND status IN ('PENDING', 'RECEIVED')
+        AND expires_at > ?
+    )
+  `).bind(
+    commandId,
+    device.user_uid,
+    device.id,
+    JSON.stringify(payload),
+    now.toISOString(),
+    expires.toISOString(),
+    device.user_uid,
+    device.id,
+    now.toISOString()
+  ).run();
+
+  if (number(insert.meta?.changes, 0) !== 1) {
+    return {
+      created: false,
+      reason: "Another active command exists."
+    };
+  }
+
+  return {
+    created: true,
+    commandId,
+    expiresAt: expires.toISOString(),
+    payload
+  };
+}
+
+// ------------------------------------------------------------
+// AUTOMATION DECISION PIPELINE
+// Called by the scheduled/analysis endpoint in Part 3.
+// ------------------------------------------------------------
+
+async function runAutomatedTradingCycle(env, userUid, device) {
+  const db = requireDatabase(env);
+  const settings = await getBotSettings(db, userUid);
+
+  if (number(settings.automation_enabled, 0) !== 1) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "DISABLED",
+      reason: "Automation is disabled in bot settings."
+    };
+  }
+
+  // This is a hard server-side account-mode gate.
+  if (!validateDemoAccount(device)) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: "Only Exness DEMO accounts are permitted."
+    };
+  }
+
+  if (String(settings.execution_mode || "").toUpperCase() !== "DEMO") {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: "Execution mode must explicitly be DEMO."
+    };
+  }
+
+  const connection = getBrokerConnectionStatus(device);
+
+  if (!connection.connected || !connection.quoteFresh) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: connection.reason
+    };
+  }
+
+  const marketData = {};
+
+  for (const timeframe of STRATEGY_TIMEFRAMES) {
+    marketData[timeframe] = await getBrokerMarketData(
+      db,
+      device,
+      timeframe,
+      500
+    );
+
+    if (!marketData[timeframe].indicators.valid) {
+      return {
+        success: true,
+        signal: "WAIT",
+        execution: "BLOCKED",
+        reason: marketData[timeframe].indicators.reason
+      };
+    }
+  }
+
+  const candidate = buildTechnicalCandidate(marketData);
+
+  if (!["BUY", "SELL"].includes(candidate.signal)) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "NO_TRADE",
+      reason: candidate.reason,
+      strategyVersion: STRATEGY_VERSION
+    };
+  }
+
+  let ai;
+
+  try {
+    ai = await confirmWithGemini(env, candidate, marketData);
+  } catch (error) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: `AI confirmation failed: ${error.message}`
+    };
+  }
+
+  if (!ai.approved) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "REJECTED_BY_AI",
+      reason: ai.reason
+    };
+  }
+
+  const risk = await evaluateTradeRisk({
+    db,
+    device,
+    settings,
+    candidate
+  });
+
+  if (!risk.approved) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED_BY_RISK",
+      reason: risk.reason
+    };
+  }
+
+  const command = await createTradeCommand(
+    db,
+    device,
+    risk,
+    candidate,
+    ai
+  );
+
+  if (!command.created) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: command.reason
+    };
+  }
+
+  return {
+    success: true,
+    signal: candidate.signal,
+    execution: "COMMAND_QUEUED",
+    commandId: command.commandId,
+    expiresAt: command.expiresAt,
+    risk,
+    ai: {
+      decision: ai.decision,
+      reason: ai.reason,
+      model: ai.model
+    },
+    strategyVersion: STRATEGY_VERSION
+  };
+}
+
+// ============================================================
+// END OF PART 2
+// CONTINUE DIRECTLY WITH PART 3.
+// ============================================================
+
+// ============================================================
+// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
+// PART 3 OF 3
+// MT5 pairing, heartbeat, candle ingestion, command polling,
+// acknowledgements, reports, settings, analysis and routing.
+// Append directly after Part 2.
+// ============================================================
+
+// ------------------------------------------------------------
+// USER AUTHENTICATION HELPERS
+// ------------------------------------------------------------
+
+async function requireUser(request) {
+  try {
+    return await getAuthenticatedUser(request);
+  } catch (error) {
+    throw new Error(`AUTH:${error.message}`);
+  }
+}
+
+async function requireDevice(request, env) {
+  try {
+    return await getAuthenticatedDevice(request, env);
+  } catch (error) {
+    throw new Error(`DEVICE:${error.message}`);
+  }
+}
+
+// ------------------------------------------------------------
+// PAIRING CODE GENERATION
+// ------------------------------------------------------------
+
+async function createPairCode(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const code = String(
+    Math.floor(100000 + Math.random() * 900000)
+  );
+
+  const codeHash = await sha256Hex(code);
+  const id = randomHex(16);
+
+  const expires = new Date(Date.now() + 10 * 60 * 1000);
+
+  await db.prepare(`
+    INSERT INTO device_pair_codes (
+      id,
+      user_uid,
+      code_hash,
+      expires_at,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?)
+  `).bind(
+    id,
+    user.uid,
+    codeHash,
+    expires.toISOString(),
+    isoNow()
+  ).run();
+
   return json({
-    success: true, connected: connection.brokerConnection,
-    brokerConnection: connection.brokerConnection,
-    brokerStatus: connection.brokerStatus, connectionReason: connection.reason,
-    deviceId: device.id, broker: device.broker, symbol: device.symbol,
-    telemetryReceived, telemetryStatus, quoteFresh,
-    account: {
-      tradeMode: telemetry.accountTradeMode, currency: telemetry.accountCurrency,
-      balance: telemetry.accountBalance, equity: telemetry.accountEquity,
-      company: telemetry.accountCompany, server: telemetry.accountServer
-    },
-    market: {
-      symbol: telemetry.symbol, bid: telemetry.bid, ask: telemetry.ask,
-      quoteTime: telemetry.quoteTime, quoteAgeSeconds,
-      symbolTradeAllowed, spreadPoints: telemetry.spreadPoints
-    },
-    symbolSpecifications: {
-      digits: telemetry.digits, point: telemetry.point,
-      tickSize: telemetry.tickSize, tickValue: telemetry.tickValue,
-      volumeMin: telemetry.volumeMin, volumeMax: telemetry.volumeMax,
-      volumeStep: telemetry.volumeStep, stopsLevel: telemetry.stopsLevel,
-      freezeLevel: telemetry.freezeLevel
-    },
-    automationEnabled: false, executionMode: "DISABLED", executionAllowed: false,
-    settings: settings || {
-      automation_enabled: 0, execution_mode: "DISABLED",
-      risk_percent: 0.25, daily_loss_limit_percent: 1.5,
-      max_open_positions: 1, minimum_risk_reward: 1.5
-    },
-    serverTime: new Date().toISOString()
+    success: true,
+    pairingCode: code,
+    expiresAt: expires.toISOString(),
+    expiresInSeconds: 600
   });
 }
 
-// ==================================================
-// MT5 COMMANDS AND REPORTS
-// ==================================================
+// ------------------------------------------------------------
+// MT5 DEVICE PAIRING
+// ------------------------------------------------------------
+
+async function mt5Pair(request, env) {
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return errorResponse("Invalid pairing request.");
+  }
+
+  const code = String(
+    body.pairingCode || body.code || ""
+  ).trim();
+
+  if (!/^\d{6}$/.test(code)) {
+    return errorResponse("A valid six-digit pairing code is required.");
+  }
+
+  if (!env.EA_SHARED_SECRET) {
+    return errorResponse("EA_SHARED_SECRET is not configured.", 500);
+  }
+
+  const db = requireDatabase(env);
+  const codeHash = await sha256Hex(code);
+
+  const pairRecord = await db.prepare(`
+    SELECT *
+    FROM device_pair_codes
+    WHERE code_hash = ?
+      AND used_at IS NULL
+      AND expires_at > ?
+    LIMIT 1
+  `).bind(codeHash, isoNow()).first();
+
+  if (!pairRecord) {
+    return errorResponse("Pairing code is invalid, expired or already used.", 401);
+  }
+
+  const deviceId = randomHex(16);
+  const deviceToken = randomHex(32);
+  const tokenHash = await sha256Hex(
+    `${env.EA_SHARED_SECRET}:${deviceToken}`
+  );
+
+  const deviceName = String(
+    body.deviceName || "MentorForexBot Desktop"
+  ).slice(0, 100);
+
+  // Consume the pairing code only if it has not already been used.
+  const consumed = await db.prepare(`
+    UPDATE device_pair_codes
+    SET used_at = ?
+    WHERE id = ?
+      AND used_at IS NULL
+      AND expires_at > ?
+  `).bind(
+    isoNow(),
+    pairRecord.id,
+    isoNow()
+  ).run();
+
+  if (number(consumed.meta?.changes, 0) !== 1) {
+    return errorResponse("Pairing code has already been consumed.", 409);
+  }
+
+  await db.prepare(`
+    INSERT INTO bot_devices (
+      id,
+      user_uid,
+      device_name,
+      broker,
+      symbol,
+      status,
+      token_hash,
+      token_last4,
+      paired_at,
+      account_trade_mode,
+      created_at
+    ) VALUES (
+      ?, ?, ?, 'Exness', ?, 'paired',
+      ?, ?, ?, 'UNKNOWN', ?
+    )
+  `).bind(
+    deviceId,
+    pairRecord.user_uid,
+    deviceName,
+    SYMBOL,
+    tokenHash,
+    deviceToken.slice(-4),
+    isoNow(),
+    isoNow()
+  ).run();
+
+  return json({
+    success: true,
+    paired: true,
+    deviceId,
+    deviceToken,
+    deviceName,
+    symbol: SYMBOL,
+    message: "Device paired. Store the device token securely."
+  });
+}
+
+// ------------------------------------------------------------
+// MT5 HEARTBEAT AND TELEMETRY
+// ------------------------------------------------------------
+
+async function mt5Heartbeat(request, env) {
+  const device = await requireDevice(request, env);
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return errorResponse("Invalid heartbeat payload.");
+  }
+
+  const db = requireDatabase(env);
+
+  const tradeMode = String(
+    body.accountTradeMode || body.tradeMode || "UNKNOWN"
+  ).toUpperCase();
+
+  const allowedModes = ["DEMO", "REAL", "CONTEST", "UNKNOWN"];
+
+  if (!allowedModes.includes(tradeMode)) {
+    return errorResponse("Invalid account trade mode.");
+  }
+
+  const balance = number(body.balance ?? body.accountBalance);
+  const equity = number(body.equity ?? body.accountEquity);
+  const bid = number(body.bid);
+  const ask = number(body.ask);
+
+  if (
+    balance === null || equity === null ||
+    balance < 0 || equity < 0
+  ) {
+    return errorResponse("Invalid account balance or equity.");
+  }
+
+  const quoteTime = body.quoteTime || body.quote_time || null;
+
+  const statusPayload = {
+    digits: number(body.digits),
+    point: number(body.point),
+    tickSize: number(body.tickSize ?? body.tradeTickSize),
+    tickValue: number(body.tickValue ?? body.tradeTickValue),
+    volumeMin: number(body.volumeMin ?? body.volume_min),
+    volumeMax: number(body.volumeMax ?? body.volume_max),
+    volumeStep: number(body.volumeStep ?? body.volume_step),
+    stopsLevel: number(body.stopsLevel ?? body.tradeStopsLevel, 0),
+    freezeLevel: number(body.freezeLevel ?? body.tradeFreezeLevel, 0),
+    spreadPoints: number(body.spreadPoints),
+    accountTradeAllowed: body.accountTradeAllowed === true,
+    symbolTradeAllowed: body.symbolTradeAllowed === true,
+    terminalConnected: body.terminalConnected === true,
+    brokerCompany: String(body.company || body.broker || "Exness").slice(0, 100),
+    brokerServer: String(body.server || "").slice(0, 100),
+    accountLogin: String(body.accountLogin || "").slice(0, 40),
+    quoteTime
+  };
+
+  await db.prepare(`
+    UPDATE bot_devices
+    SET
+      status = 'paired',
+      last_seen = ?,
+      account_trade_mode = ?,
+      account_currency = ?,
+      account_balance = ?,
+      account_equity = ?,
+      quote_bid = ?,
+      quote_ask = ?,
+      quote_time = ?,
+      symbol_trade_allowed = ?,
+      last_status_json = ?
+    WHERE id = ?
+      AND user_uid = ?
+  `).bind(
+    isoNow(),
+    tradeMode,
+    String(body.currency || "USD").slice(0, 10),
+    balance,
+    equity,
+    bid,
+    ask,
+    quoteTime,
+    statusPayload.symbolTradeAllowed ? 1 : 0,
+    JSON.stringify(statusPayload),
+    device.id,
+    device.user_uid
+  ).run();
+
+  const updatedDevice = await getDeviceById(
+    db,
+    device.id,
+    device.user_uid
+  );
+
+  const connection = getBrokerConnectionStatus(updatedDevice);
+
+  return json({
+    success: true,
+    heartbeat: true,
+    connected: connection.connected,
+    quoteFresh: connection.quoteFresh,
+    accountTradeMode: tradeMode,
+    automationAllowed:
+      tradeMode === "DEMO" &&
+      statusPayload.accountTradeAllowed &&
+      statusPayload.symbolTradeAllowed,
+    executionMode: tradeMode === "DEMO" ? "DEMO" : "BLOCKED",
+    message: tradeMode === "DEMO"
+      ? "DEMO telemetry received."
+      : "Telemetry received. Automated execution is blocked."
+  });
+}
+
+// ------------------------------------------------------------
+// MT5 CANDLE UPLOAD
+// ------------------------------------------------------------
+
+async function mt5UploadCandles(request, env) {
+  const device = await requireDevice(request, env);
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return errorResponse("Invalid candle upload payload.");
+  }
+
+  const timeframe = normalizeTimeframe(body.timeframe);
+  const candles = body.candles;
+
+  if (!timeframe) {
+    return errorResponse("Unsupported timeframe.");
+  }
+
+  if (!Array.isArray(candles) || candles.length < 1) {
+    return errorResponse("Candle array is required.");
+  }
+
+  if (candles.length > MAX_CANDLE_BATCH_SIZE) {
+    return errorResponse(
+      `Maximum batch size is ${MAX_CANDLE_BATCH_SIZE}.`
+    );
+  }
+
+  const db = requireDatabase(env);
+  const interval = intervalSeconds(timeframe);
+  const now = unixNow();
+
+  let accepted = 0;
+  let rejected = 0;
+
+  const insert = db.prepare(`
+    INSERT INTO market_candles (
+      device_id,
+      user_uid,
+      symbol,
+      timeframe,
+      candle_time,
+      open,
+      high,
+      low,
+      close,
+      tick_volume,
+      spread,
+      real_volume,
+      received_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(device_id, symbol, timeframe, candle_time)
+    DO UPDATE SET
+      open = excluded.open,
+      high = excluded.high,
+      low = excluded.low,
+      close = excluded.close,
+      tick_volume = excluded.tick_volume,
+      spread = excluded.spread,
+      real_volume = excluded.real_volume,
+      received_at = excluded.received_at
+  `);
+
+  const statements = [];
+
+  for (const candle of candles) {
+    const timestamp = toUnixSeconds(
+      candle.time ?? candle.timestamp ?? candle.candle_time
+    );
+
+    const open = number(candle.open);
+    const high = number(candle.high);
+    const low = number(candle.low);
+    const close = number(candle.close);
+
+    const tickVolume = number(
+      candle.tickVolume ?? candle.tick_volume ?? candle.volume,
+      0
+    );
+
+    const spread = number(candle.spread, 0);
+    const realVolume = number(
+      candle.realVolume ?? candle.real_volume,
+      0
+    );
+
+    const valid =
+      timestamp !== null &&
+      timestamp % interval === 0 &&
+      timestamp < now - interval &&
+      now - timestamp <= MAX_CANDLE_AGE_SECONDS &&
+      open !== null && high !== null &&
+      low !== null && close !== null &&
+      high >= low &&
+      high >= Math.max(open, close) &&
+      low <= Math.min(open, close) &&
+      tickVolume >= 0 &&
+      spread >= 0 &&
+      realVolume >= 0;
+
+    if (!valid) {
+      rejected++;
+      continue;
+    }
+
+    statements.push(insert.bind(
+      device.id,
+      device.user_uid,
+      SYMBOL,
+      timeframe,
+      timestamp,
+      open,
+      high,
+      low,
+      close,
+      tickVolume,
+      spread,
+      realVolume,
+      isoNow()
+    ));
+
+    accepted++;
+  }
+
+  if (statements.length) {
+    await db.batch(statements);
+  }
+
+  return json({
+    success: true,
+    timeframe,
+    accepted,
+    rejected,
+    totalReceived: candles.length
+  });
+}
+
+// ------------------------------------------------------------
+// MT5 COMMAND POLLING
+// Atomic PENDING -> RECEIVED claim.
+// Expired commands are marked EXPIRED.
+// ------------------------------------------------------------
 
 async function mt5GetCommands(request, env) {
-  const device = await getAuthenticatedDevice(request, env);
-  await env.BOT_DB.prepare(`
-    UPDATE trade_commands SET status = 'EXPIRED'
-    WHERE device_id = ? AND status = 'PENDING' AND expires_at <= ?
-  `).bind(device.id, new Date().toISOString()).run();
-  return json({ success: true, command: null, executionAllowed: false, executionMode: "DISABLED" });
+  const device = await requireDevice(request, env);
+  const db = requireDatabase(env);
+
+  await db.prepare(`
+    UPDATE trade_commands
+    SET status = 'EXPIRED'
+    WHERE device_id = ?
+      AND status IN ('PENDING', 'RECEIVED')
+      AND expires_at <= ?
+  `).bind(device.id, isoNow()).run();
+
+  // A command is claimed once. The conditional UPDATE prevents
+  // another polling request from claiming the same PENDING row.
+  const claimed = await db.prepare(`
+    UPDATE trade_commands
+    SET status = 'RECEIVED',
+        acknowledged_at = ?
+    WHERE id = (
+      SELECT id
+      FROM trade_commands
+      WHERE device_id = ?
+        AND user_uid = ?
+        AND status = 'PENDING'
+        AND expires_at > ?
+      ORDER BY created_at ASC
+      LIMIT 1
+    )
+    AND status = 'PENDING'
+    AND expires_at > ?
+    RETURNING id, command_type, payload, created_at, expires_at
+  `).bind(
+    isoNow(),
+    device.id,
+    device.user_uid,
+    isoNow(),
+    isoNow()
+  ).first();
+
+  if (!claimed) {
+    return json({
+      success: true,
+      command: null,
+      executionMode: "DEMO",
+      message: "No pending command."
+    });
+  }
+
+  let payload;
+
+  try {
+    payload = JSON.parse(claimed.payload);
+  } catch {
+    await db.prepare(`
+      UPDATE trade_commands
+      SET status = 'FAILED',
+          completed_at = ?,
+          result = ?
+      WHERE id = ?
+        AND device_id = ?
+        AND status = 'RECEIVED'
+    `).bind(
+      isoNow(),
+      JSON.stringify({ error: "Stored command payload is invalid." }),
+      claimed.id,
+      device.id
+    ).run();
+
+    return errorResponse("Stored trade command is invalid.", 500);
+  }
+
+  // Recheck account mode immediately before returning the command.
+  const freshDevice = await getDeviceById(
+    db,
+    device.id,
+    device.user_uid
+  );
+
+  if (!validateDemoAccount(freshDevice)) {
+    await db.prepare(`
+      UPDATE trade_commands
+      SET status = 'FAILED',
+          completed_at = ?,
+          result = ?
+      WHERE id = ?
+        AND device_id = ?
+        AND status = 'RECEIVED'
+    `).bind(
+      isoNow(),
+      JSON.stringify({ error: "Account is not DEMO." }),
+      claimed.id,
+      device.id
+    ).run();
+
+    return errorResponse("Execution blocked: account is not DEMO.", 403);
+  }
+
+  return json({
+    success: true,
+    command: {
+      id: claimed.id,
+      type: claimed.command_type,
+      payload,
+      createdAt: claimed.created_at,
+      expiresAt: claimed.expires_at
+    },
+    executionMode: "DEMO"
+  });
 }
+
+// ------------------------------------------------------------
+// MT5 COMMAND ACKNOWLEDGEMENT
+// ------------------------------------------------------------
 
 async function mt5AcknowledgeCommand(request, env) {
-  const device = await getAuthenticatedDevice(request, env);
+  const device = await requireDevice(request, env);
   const body = await readJsonBody(request);
-  const commandId = String(body.commandId || "");
+
+  if (!body) {
+    return errorResponse("Invalid acknowledgement payload.");
+  }
+
+  const commandId = String(body.commandId || body.id || "");
   const status = String(body.status || "").toUpperCase();
 
-  if (!/^[a-f0-9]{32}$/i.test(commandId)) return errorResponse("Invalid command ID.", 400);
-  if (!["RECEIVED", "COMPLETED", "FAILED"].includes(status)) {
-    return errorResponse("Invalid acknowledgement status.", 400);
+  if (!/^[a-f0-9]{32}$/i.test(commandId)) {
+    return errorResponse("Invalid command ID.");
   }
 
-  const resultText = body.result === undefined ? null : JSON.stringify(body.result).slice(0, 5000);
-  const update = await env.BOT_DB.prepare(`
-    UPDATE trade_commands SET
+  if (!["COMPLETED", "FAILED"].includes(status)) {
+    return errorResponse("Invalid command status.");
+  }
+
+  const db = requireDatabase(env);
+
+  const result = await db.prepare(`
+    UPDATE trade_commands
+    SET
       status = ?,
-      acknowledged_at = CASE WHEN ? = 'RECEIVED' THEN CURRENT_TIMESTAMP ELSE acknowledged_at END,
-      completed_at = CASE WHEN ? IN ('COMPLETED', 'FAILED') THEN CURRENT_TIMESTAMP ELSE completed_at END,
-      result = COALESCE(?, result)
-    WHERE id = ? AND device_id = ? AND user_uid = ?
-      AND status IN ('PENDING', 'RECEIVED')
-  `).bind(status, status, status, resultText, commandId, device.id, device.user_uid).run();
+      completed_at = ?,
+      result = ?
+    WHERE id = ?
+      AND user_uid = ?
+      AND device_id = ?
+      AND status = 'RECEIVED'
+  `).bind(
+    status,
+    isoNow(),
+    JSON.stringify(body.result || {}),
+    commandId,
+    device.user_uid,
+    device.id
+  ).run();
 
-  if (!update.meta || update.meta.changes !== 1) {
-    return errorResponse("Command not found or no longer awaiting acknowledgement.", 404);
+  if (number(result.meta?.changes, 0) !== 1) {
+    return errorResponse(
+      "Command not found, not claimed by this device, or already completed.",
+      409
+    );
   }
-  return json({ success: true, commandId, status });
+
+  return json({
+    success: true,
+    acknowledged: true,
+    commandId,
+    status
+  });
 }
 
-async function mt5SubmitReport(request, env) {
-  const device = await getAuthenticatedDevice(request, env);
-  const body = await readJsonBody(request);
-  const symbol = String(body.symbol || "");
-  const direction = String(body.direction || "").toUpperCase();
-  const status = String(body.status || "").toUpperCase();
+// ------------------------------------------------------------
+// MT5 TRADE REPORT
+// ------------------------------------------------------------
 
-  if (symbol !== "XAUUSDm") return errorResponse("Only XAUUSDm reports are accepted.", 400);
-  if (!["BUY", "SELL"].includes(direction)) return errorResponse("Invalid trade direction.", 400);
-  if (!["OPEN", "CLOSED", "REJECTED", "FAILED"].includes(status)) {
-    return errorResponse("Invalid trade report status.", 400);
+async function mt5SubmitReport(request, env) {
+  const device = await requireDevice(request, env);
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return errorResponse("Invalid trade report.");
   }
 
-  const fields = ["volume", "entryPrice", "stopLoss", "takeProfit", "exitPrice", "profit"];
-  const values = {};
-  for (const field of fields) {
-    const raw = body[field];
-    values[field] = raw === null || raw === undefined ? null : number(raw);
-    if (raw !== null && raw !== undefined && values[field] === null) {
-      return errorResponse(`Invalid numeric field: ${field}`, 400);
+  const db = requireDatabase(env);
+
+  const commandId = body.commandId
+    ? String(body.commandId)
+    : null;
+
+  if (commandId) {
+    const command = await db.prepare(`
+      SELECT id, status, payload
+      FROM trade_commands
+      WHERE id = ?
+        AND user_uid = ?
+        AND device_id = ?
+      LIMIT 1
+    `).bind(
+      commandId,
+      device.user_uid,
+      device.id
+    ).first();
+
+    if (!command) {
+      return errorResponse("Trade command does not belong to this device.", 403);
     }
+  }
+
+  const direction = String(body.direction || "").toUpperCase();
+
+  if (!["BUY", "SELL"].includes(direction)) {
+    return errorResponse("Invalid trade direction.");
+  }
+
+  const status = String(body.status || "").toUpperCase();
+
+  const allowedStatuses = [
+    "OPEN",
+    "PLACED",
+    "EXECUTED",
+    "CLOSED",
+    "FAILED",
+    "CANCELLED"
+  ];
+
+  if (!allowedStatuses.includes(status)) {
+    return errorResponse("Invalid trade report status.");
+  }
+
+  const volume = number(body.volume);
+  const entryPrice = number(body.entryPrice);
+  const stopLoss = number(body.stopLoss);
+  const takeProfit = number(body.takeProfit);
+  const exitPrice = number(body.exitPrice);
+  const profit = number(body.profit);
+
+  if (
+    volume !== null && volume <= 0 ||
+    entryPrice !== null && entryPrice <= 0 ||
+    stopLoss !== null && stopLoss <= 0 ||
+    takeProfit !== null && takeProfit <= 0
+  ) {
+    return errorResponse("Trade report contains invalid numeric values.");
   }
 
   const reportId = randomHex(16);
-  await env.BOT_DB.prepare(`
-    INSERT INTO trade_reports
-    (id, user_uid, device_id, command_id, broker_ticket, symbol, direction,
-     volume, entry_price, stop_loss, take_profit, exit_price, profit, status, report_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+  await db.prepare(`
+    INSERT INTO trade_reports (
+      id,
+      user_uid,
+      device_id,
+      command_id,
+      broker_ticket,
+      symbol,
+      direction,
+      volume,
+      entry_price,
+      stop_loss,
+      take_profit,
+      exit_price,
+      profit,
+      status,
+      report_json,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
-    reportId, device.user_uid, device.id,
-    body.commandId ? String(body.commandId).slice(0, 100) : null,
-    body.brokerTicket ? String(body.brokerTicket).slice(0, 100) : null,
-    symbol, direction, values.volume, values.entryPrice, values.stopLoss,
-    values.takeProfit, values.exitPrice, values.profit, status,
-    JSON.stringify(body).slice(0, 10000)
+    reportId,
+    device.user_uid,
+    device.id,
+    commandId,
+    String(body.brokerTicket || "").slice(0, 80) || null,
+    SYMBOL,
+    direction,
+    volume,
+    entryPrice,
+    stopLoss,
+    takeProfit,
+    exitPrice,
+    profit,
+    status,
+    JSON.stringify(body),
+    isoNow()
   ).run();
 
-  return json({ success: true, reportId });
-}
-
-// ==================================================
-// DEVICE LIST AND BOT SETTINGS
-// ==================================================
-
-async function listMT5Devices(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const result = await env.BOT_DB.prepare(`
-    SELECT id, device_name, broker, symbol, status, last_seen, paired_at,
-      token_last4, account_trade_mode, account_currency, account_balance,
-      account_equity, quote_bid, quote_ask, quote_time, symbol_trade_allowed,
-      last_status_json
-    FROM bot_devices WHERE user_uid = ? ORDER BY created_at DESC
-  `).bind(user.sub).all();
-
-  const devices = (result.results || []).map(device => {
-    let telemetry = null;
-    try { telemetry = device.last_status_json ? JSON.parse(device.last_status_json) : null; }
-    catch { telemetry = null; }
-    const quoteAgeSeconds = calculateAgeSeconds(device.quote_time);
-    const lastSeenAgeSeconds = calculateAgeSeconds(device.last_seen);
-    return {
-      ...device, telemetry, quoteAgeSeconds, lastSeenAgeSeconds,
-      quoteFresh: quoteAgeSeconds !== null && quoteAgeSeconds >= 0 &&
-        quoteAgeSeconds <= MAX_TELEMETRY_AGE_SECONDS,
-      heartbeatFresh: lastSeenAgeSeconds !== null && lastSeenAgeSeconds >= 0 &&
-        lastSeenAgeSeconds <= MAX_TELEMETRY_AGE_SECONDS
-    };
+  return json({
+    success: true,
+    saved: true,
+    reportId,
+    status
   });
-  return json({ success: true, devices });
 }
 
-async function getBotSettings(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
-  const settings = await env.BOT_DB.prepare(`
-    SELECT automation_enabled, execution_mode, risk_percent,
-      daily_loss_limit_percent, max_open_positions, minimum_risk_reward, updated_at
-    FROM bot_settings WHERE user_uid = ?
-  `).bind(user.sub).first();
+// ------------------------------------------------------------
+// BOT SETTINGS
+// ------------------------------------------------------------
+
+async function getSettingsRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+  const settings = await getBotSettings(db, user.uid);
 
   return json({
     success: true,
-    settings: settings || {
-      automation_enabled: 0, execution_mode: "DISABLED",
-      risk_percent: 0.25, daily_loss_limit_percent: 1.5,
-      max_open_positions: 1, minimum_risk_reward: 1.5
-    },
-    executionAllowed: false
+    settings
   });
 }
 
-async function updateBotSettings(request, env) {
-  requireDatabase(env);
-  const user = await getAuthenticatedUser(request);
+async function updateSettingsRoute(request, env) {
+  const user = await requireUser(request);
   const body = await readJsonBody(request);
-  const risk = number(body.risk_percent ?? 0.25);
-  const dailyLoss = number(body.daily_loss_limit_percent ?? 1.5);
-  const maxPositions = number(body.max_open_positions ?? 1);
-  const minimumRR = number(body.minimum_risk_reward ?? 1.5);
+
+  if (!body) {
+    return errorResponse("Invalid settings payload.");
+  }
+
+  const db = requireDatabase(env);
+
+  const riskPercent = number(
+    body.risk_percent,
+    DEFAULT_SETTINGS.risk_percent
+  );
+
+  const dailyLossLimit = number(
+    body.daily_loss_limit_percent,
+    DEFAULT_SETTINGS.daily_loss_limit_percent
+  );
+
+  const maxPositions = number(
+    body.max_open_positions,
+    DEFAULT_SETTINGS.max_open_positions
+  );
+
+  const minimumRR = number(
+    body.minimum_risk_reward,
+    DEFAULT_SETTINGS.minimum_risk_reward
+  );
 
   if (
-    risk === null || risk <= 0 || risk > 0.5 ||
-    dailyLoss === null || dailyLoss <= 0 || dailyLoss > 2 ||
-    maxPositions !== 1 || minimumRR === null || minimumRR < 1.5 || minimumRR > 10
-  ) return errorResponse("Settings outside the permitted conservative configuration.", 400);
+    riskPercent < 0.01 ||
+    riskPercent > MAX_RISK_PERCENT
+  ) {
+    return errorResponse(
+      `Risk must be between 0.01% and ${MAX_RISK_PERCENT}%.`
+    );
+  }
 
-  await env.BOT_DB.prepare(`
-    INSERT INTO bot_settings
-    (user_uid, automation_enabled, execution_mode, risk_percent,
-     daily_loss_limit_percent, max_open_positions, minimum_risk_reward, updated_at)
-    VALUES (?, 0, 'DISABLED', ?, ?, 1, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(user_uid) DO UPDATE SET
-      automation_enabled = 0, execution_mode = 'DISABLED',
+  if (
+    dailyLossLimit < 0.1 ||
+    dailyLossLimit > MAX_DAILY_LOSS_PERCENT
+  ) {
+    return errorResponse(
+      `Daily loss limit must be between 0.1% and ${MAX_DAILY_LOSS_PERCENT}%.`
+    );
+  }
+
+  if (maxPositions !== 1) {
+    return errorResponse("Maximum open positions is currently fixed at 1.");
+  }
+
+  if (minimumRR < 1.5 || minimumRR > 5) {
+    return errorResponse(
+      "Minimum risk-to-reward must be between 1.5 and 5."
+    );
+  }
+
+  const automationEnabled =
+    body.automation_enabled === true ||
+    number(body.automation_enabled, 0) === 1
+      ? 1
+      : 0;
+
+  const executionMode = automationEnabled ? "DEMO" : "DISABLED";
+
+  // Automation can be enabled as a setting, but a trade is only
+  // created when a paired DEMO device passes all execution checks.
+  await db.prepare(`
+    INSERT INTO bot_settings (
+      user_uid,
+      automation_enabled,
+      execution_mode,
+      risk_percent,
+      daily_loss_limit_percent,
+      max_open_positions,
+      minimum_risk_reward,
+      updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_uid)
+    DO UPDATE SET
+      automation_enabled = excluded.automation_enabled,
+      execution_mode = excluded.execution_mode,
       risk_percent = excluded.risk_percent,
       daily_loss_limit_percent = excluded.daily_loss_limit_percent,
-      max_open_positions = 1,
+      max_open_positions = excluded.max_open_positions,
       minimum_risk_reward = excluded.minimum_risk_reward,
       updated_at = CURRENT_TIMESTAMP
-  `).bind(user.sub, risk, dailyLoss, minimumRR).run();
+  `).bind(
+    user.uid,
+    automationEnabled,
+    executionMode,
+    riskPercent,
+    dailyLossLimit,
+    maxPositions,
+    minimumRR
+  ).run();
 
   return json({
-    success: true, executionAllowed: false,
-    message: "Settings saved. Automated execution remains disabled."
-  });
-}
-
-// ==================================================
-// DIAGNOSTICS
-// ==================================================
-
-async function getDiagnostics(env, request, userUid) {
-  const checks = [];
-  const addCheck = (name, status, details) => checks.push({ name, status, details });
-
-  addCheck("Firebase authentication", "PASS", "Authenticated Firebase user supplied.");
-  addCheck("D1 database", env.BOT_DB ? "PASS" : "FAIL",
-    env.BOT_DB ? "Existing BOT_DB binding is available." : "BOT_DB binding is missing.");
-
-  const broker = await getBrokerConnectionStatus(env, userUid);
-  addCheck("Exness broker connection", broker.brokerConnection ? "PASS" : "WARNING", {
-    brokerStatus: broker.brokerStatus, quoteFresh: broker.quoteFresh,
-    heartbeatFresh: broker.heartbeatFresh, telemetryReceived: broker.telemetryReceived,
-    quoteAgeSeconds: broker.quoteAgeSeconds, reason: broker.reason
-  });
-
-  if (broker.deviceId && env.BOT_DB) {
-    for (const timeframe of Object.keys(TIMEFRAMES)) {
-      try {
-        const latest = await env.BOT_DB.prepare(`
-          SELECT candle_time, close, received_at FROM market_candles
-          WHERE user_uid = ? AND device_id = ? AND symbol = 'XAUUSDm' AND timeframe = ?
-          ORDER BY candle_time DESC LIMIT 1
-        `).bind(userUid, broker.deviceId, timeframe).first();
-
-        const countRow = await env.BOT_DB.prepare(`
-          SELECT COUNT(*) AS total, MIN(candle_time) AS oldest, MAX(candle_time) AS newest
-          FROM market_candles
-          WHERE user_uid = ? AND device_id = ? AND symbol = 'XAUUSDm' AND timeframe = ?
-        `).bind(userUid, broker.deviceId, timeframe).first();
-
-        const ageSeconds = latest ? calculateAgeSeconds(latest.candle_time) : null;
-        const fresh = ageSeconds !== null && ageSeconds >= 0 &&
-          ageSeconds <= TIMEFRAMES[timeframe] * 2;
-
-        addCheck(`Exness ${timeframe} candles`, fresh ? "PASS" : "WARNING", {
-          received: Boolean(latest), count: Number(countRow?.total || 0),
-          latestCandleTime: latest?.candle_time ?? null,
-          latestClose: latest?.close ?? null, ageSeconds, fresh,
-          oldestCandleTime: countRow?.oldest ?? null,
-          newestCandleTime: countRow?.newest ?? null
-        });
-      } catch (error) {
-        addCheck(`Exness ${timeframe} candles`, "FAIL", error.message);
-      }
-    }
-  } else {
-    addCheck("Exness broker candles", "WARNING", "No paired MT5 device is available.");
-  }
-
-  addCheck("Gemini AI", env.GEMINI_API_KEY ? "CONFIGURED" : "WARNING",
-    env.GEMINI_API_KEY ? "Gemini API key secret is configured." : "GEMINI_API_KEY secret is missing.");
-
-  if (new URL(request.url).searchParams.get("deep") === "1") {
-    try {
-      const result = await runGemini(env, "Reply with the single word OK.");
-      addCheck("Gemini live test", "PASS", {
-        respondingModel: result.model, fallbackUsed: result.fallbackUsed
-      });
-    } catch (error) {
-      addCheck("Gemini live test", "FAIL", error.message);
-    }
-  }
-
-  addCheck("Trade execution", "INFO", "Execution remains disabled. No trade commands are authorized.");
-  const failure = checks.some(c => c.status === "FAIL");
-  const warning = checks.some(c => c.status === "WARNING");
-
-   return {
     success: true,
-    service: "mentor_forexbot",
-    overall: failure ? "FAIL" : warning ? "WARNING" : "PASS",
-
-    brokerConnection: broker.brokerConnection,
-    brokerDetails: broker,
-    brokerSymbol: broker.symbol,
-
-    testedAt: new Date().toISOString(),
-    checks,
-
-    tradingPermission: "NO_TRADE",
-    executionAllowed: false
-  };
+    settings: {
+      automation_enabled: automationEnabled,
+      execution_mode: executionMode,
+      risk_percent: riskPercent,
+      daily_loss_limit_percent: dailyLossLimit,
+      max_open_positions: maxPositions,
+      minimum_risk_reward: minimumRR
+    }
+  });
 }
 
-// ==================================================
-// MAIN CLOUDFLARE WORKER
-// ==================================================
+// ------------------------------------------------------------
+// DEVICES
+// ------------------------------------------------------------
+
+async function listDevicesRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const result = await db.prepare(`
+    SELECT
+      id,
+      device_name,
+      broker,
+      symbol,
+      status,
+      last_seen,
+      paired_at,
+      account_trade_mode,
+      account_currency,
+      account_balance,
+      account_equity,
+      quote_bid,
+      quote_ask,
+      quote_time,
+      symbol_trade_allowed
+    FROM bot_devices
+    WHERE user_uid = ?
+    ORDER BY created_at DESC
+  `).bind(user.uid).all();
+
+  return json({
+    success: true,
+    devices: (result.results || []).map(device => ({
+      ...device,
+      connection: getBrokerConnectionStatus(device)
+    }))
+  });
+}
+
+// ------------------------------------------------------------
+// ANALYSIS AND HISTORY
+// ------------------------------------------------------------
+
+async function saveAnalysisHistory(db, userUid, analysis) {
+  const id = randomHex(16);
+
+  await db.prepare(`
+    INSERT INTO analysis_history (
+      id,
+      user_uid,
+      symbol,
+      timeframe,
+      range,
+      signal,
+      trend,
+      analysis_json,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    id,
+    userUid,
+    SYMBOL,
+    analysis.timeframe || "multi-timeframe",
+    analysis.range || "2d",
+    analysis.signal || "WAIT",
+    analysis.trend || "UNKNOWN",
+    JSON.stringify(analysis),
+    isoNow()
+  ).run();
+
+  return id;
+}
+
+async function getAnalysisHistory(db, userUid) {
+  const result = await db.prepare(`
+    SELECT
+      id,
+      symbol,
+      timeframe,
+      range,
+      signal,
+      trend,
+      analysis_json,
+      created_at
+    FROM analysis_history
+    WHERE user_uid = ?
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).bind(userUid, MAX_HISTORY_ITEMS).all();
+
+  return (result.results || []).map(row => {
+    let analysis = {};
+
+    try {
+      analysis = JSON.parse(row.analysis_json);
+    } catch {
+      analysis = {};
+    }
+
+    return {
+      id: row.id,
+      symbol: row.symbol,
+      timeframe: row.timeframe,
+      range: row.range,
+      signal: row.signal,
+      trend: row.trend,
+      createdAt: row.created_at,
+      analysis
+    };
+  });
+}
+
+async function analyzeRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const device = await getLatestDevice(db, user.uid);
+
+  if (!device) {
+    return errorResponse("No paired MT5 device found.", 404);
+  }
+
+  const marketData = {};
+
+  for (const timeframe of STRATEGY_TIMEFRAMES) {
+    marketData[timeframe] = await getBrokerMarketData(
+      db,
+      device,
+      timeframe,
+      500
+    );
+  }
+
+  const candidate = buildTechnicalCandidate(marketData);
+
+  const result = {
+    success: true,
+    symbol: SYMBOL,
+    signal: candidate.signal,
+    trend: candidate.timeframeSummary
+      ? candidate.timeframeSummary["15m"].trend
+      : "UNKNOWN",
+    reason: candidate.reason,
+    candidate,
+    marketData: Object.fromEntries(
+      Object.entries(marketData).map(([timeframe, item]) => [
+        timeframe,
+        {
+          valid: item.indicators.valid,
+          indicators: item.indicators
+        }
+      ])
+    ),
+    executionAllowed: false,
+    executionMode: "DEMO_ONLY",
+    strategyVersion: STRATEGY_VERSION
+  };
+
+  await saveAnalysisHistory(db, user.uid, result);
+
+  return json(result);
+}
+
+async function historyRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  return json({
+    success: true,
+    history: await getAnalysisHistory(db, user.uid)
+  });
+}
+
+// ------------------------------------------------------------
+// AUTOMATION CYCLE ROUTE
+// The dashboard or a scheduled trigger may invoke this route.
+// A paired device is required.
+// ------------------------------------------------------------
+
+async function automationCycleRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const device = await getLatestDevice(db, user.uid);
+
+  if (!device) {
+    return errorResponse("No paired MT5 device found.", 404);
+  }
+
+  const result = await runAutomatedTradingCycle(
+    env,
+    user.uid,
+    device
+  );
+
+  return json(result);
+}
+
+// ------------------------------------------------------------
+// CHART DATA ROUTE
+// ------------------------------------------------------------
+
+async function chartRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const url = new URL(request.url);
+  const timeframe = normalizeTimeframe(
+    url.searchParams.get("interval") ||
+    url.searchParams.get("timeframe") ||
+    "15m"
+  );
+
+  const range = normalizeRange(
+    url.searchParams.get("range") || "2d"
+  );
+
+  if (!timeframe) {
+    return errorResponse("Unsupported chart timeframe.");
+  }
+
+  const device = await getLatestDevice(db, user.uid);
+
+  if (!device) {
+    return errorResponse("No paired MT5 device found.", 404);
+  }
+
+  const candles = await getLatestBrokerCandles(
+    db,
+    device,
+    timeframe,
+    chartLimitFor(timeframe, range)
+  );
+
+  return json({
+    success: true,
+    symbol: SYMBOL,
+    timeframe,
+    range,
+    source: "EXNESS_MT5",
+    candles
+  });
+}
+
+// ------------------------------------------------------------
+// DIAGNOSTICS
+// ------------------------------------------------------------
+
+async function diagnosticsRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+
+  const device = await getLatestDevice(db, user.uid);
+  const settings = await getBotSettings(db, user.uid);
+
+  const candleStatus = {};
+
+  if (device) {
+    for (const timeframe of Object.keys(TIMEFRAMES)) {
+      const candles = await getLatestBrokerCandles(
+        db,
+        device,
+        timeframe,
+        100
+      );
+
+      candleStatus[timeframe] = {
+        count: candles.length,
+        latestTime: candles.at(-1)?.time || null,
+        valid: validateClosedCandles(candles, timeframe).valid
+      };
+    }
+  }
+
+  return json({
+    success: true,
+    checks: {
+      firebase: true,
+      database: Boolean(env.BOT_DB),
+      geminiConfigured: Boolean(env.GEMINI_API_KEY),
+      devicePaired: Boolean(device),
+      broker: device
+        ? getBrokerConnectionStatus(device)
+        : null,
+      accountDemo: device
+        ? validateDemoAccount(device)
+        : false,
+      candles: candleStatus,
+      automationEnabled:
+        number(settings.automation_enabled, 0) === 1,
+      executionMode: settings.execution_mode || "DISABLED",
+      realAccountExecution: false,
+      strategyVersion: STRATEGY_VERSION
+    }
+  });
+}
+
+// ------------------------------------------------------------
+// OPTIONAL SPOT ENDPOINT
+// Informational only. NEVER used for trade decisions.
+// ------------------------------------------------------------
+
+async function spotRoute() {
+  try {
+    const data = await fetchJSON(SPOT_URL, {}, 10000);
+
+    return json({
+      success: true,
+      source: "XAUS_INFORMATIONAL_ONLY",
+      data
+    });
+  } catch (error) {
+    return errorResponse(
+      `Spot data unavailable: ${error.message}`,
+      502
+    );
+  }
+}
+
+// ------------------------------------------------------------
+// MAIN ROUTER
+// ------------------------------------------------------------
+
+async function handleRequest(request, env) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: CORS_HEADERS
+    });
+  }
+
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const method = request.method.toUpperCase();
+
+  try {
+    if (method === "GET" && path === "/") {
+      return json({
+        success: true,
+        name: "MentorForexBot",
+        version: STRATEGY_VERSION,
+        status: "online",
+        symbol: SYMBOL,
+        executionPolicy: "DEMO_ONLY",
+        realExecution: false
+      });
+    }
+
+    if (method === "GET" && path === "/api/health") {
+      return json({
+        success: true,
+        status: "healthy",
+        database: Boolean(env.BOT_DB),
+        geminiConfigured: Boolean(env.GEMINI_API_KEY),
+        strategyVersion: STRATEGY_VERSION,
+        executionPolicy: "DEMO_ONLY",
+        timestamp: isoNow()
+      });
+    }
+
+    if (method === "GET" && path === "/api/spot") {
+      return spotRoute();
+    }
+
+    if (method === "POST" && path === "/api/mt5/pair-code") {
+      return createPairCode(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/pair") {
+      return mt5Pair(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/heartbeat") {
+      return mt5Heartbeat(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/candles") {
+      return mt5UploadCandles(request, env);
+    }
+
+    if (method === "GET" && path === "/api/mt5/commands") {
+      return mt5GetCommands(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/commands/ack") {
+      return mt5AcknowledgeCommand(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/reports") {
+      return mt5SubmitReport(request, env);
+    }
+
+    if (method === "GET" && path === "/api/mt5/devices") {
+      return listDevicesRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/bot/settings") {
+      return getSettingsRoute(request, env);
+    }
+
+    if (method === "POST" && path === "/api/bot/settings") {
+      return updateSettingsRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/diagnostics") {
+      return diagnosticsRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/candles") {
+      return chartRoute(request, env);
+    }
+
+    if (method === "POST" && path === "/api/analyze") {
+      return analyzeRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/analysis/history") {
+      return historyRoute(request, env);
+    }
+
+    if (method === "POST" && path === "/api/automation/run") {
+      return automationCycleRoute(request, env);
+    }
+
+    return errorResponse("Endpoint not found.", 404);
+
+  } catch (error) {
+    const message = String(error?.message || error);
+
+    if (message.startsWith("AUTH:")) {
+      return errorResponse(message.slice(5), 401);
+    }
+
+    if (message.startsWith("DEVICE:")) {
+      return errorResponse(message.slice(7), 401);
+    }
+
+    return errorResponse(
+      message || "Internal server error.",
+      500
+    );
+  }
+}
+
+// ------------------------------------------------------------
+// CLOUDFLARE WORKER ENTRY POINT
+// ------------------------------------------------------------
 
 export default {
-  async fetch(request, env) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
+  async fetch(request, env, ctx) {
+    return handleRequest(request, env);
+  },
 
-    const url = new URL(request.url);
-    const path = url.pathname;
-
-    try {
-      if (path === "/api/health" && request.method === "GET") {
-        return json({
-          success: true, service: "mentor_forexbot", status: "online",
-          timestamp: new Date().toISOString(), project: PROJECT_ID,
-          market: "Gold only", brokerSymbol: "XAUUSDm",
-          d1Configured: Boolean(env.BOT_DB),
-          deviceSecretConfigured: Boolean(env.EA_SHARED_SECRET),
-          aiConfigured: Boolean(env.GEMINI_API_KEY),
-          aiPrimaryModel: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-          aiFallbackModel: GEMINI_FALLBACK_MODEL,
-          acceptedBrokerCandleTimeframes: Object.keys(TIMEFRAMES),
-          maximumHistoricalCoverageDays: 365,
-          maximumCandleBatchSize: MAX_CANDLE_BATCH_SIZE,
-          candleProvider: "Exness MT5 broker candles",
-          analysisProvider: "Exness MT5 live quote and broker candles",
-          brokerTelemetryEndpoint: "/api/mt5/heartbeat",
-          brokerCandleUploadEndpoint: "/api/mt5/candles",
-          brokerCandleReadEndpoint: "/api/mt5/candles/latest",
-          authentication: "Firebase ID token and paired MT5 device token",
-          execution: "Disabled. No trade execution is authorized."
-        });
-      }
-
-      if (path === "/api/diagnostics" && request.method === "GET") {
-        try {
-          const user = await getAuthenticatedUser(request);
-          return json(await getDiagnostics(env, request, user.sub));
-        } catch (error) {
-          return errorResponse(`Authentication failed: ${error.message}`, 401);
-        }
-      }
-
-      if (path === "/api/spot" && request.method === "GET") {
-        try { return json(await getSpot()); }
-        catch (error) { return errorResponse(error.message, 503); }
-      }
-
-      if (path === "/api/candles" && request.method === "GET") {
-        try {
-          const user = await getAuthenticatedUser(request);
-          const interval = normalizeTimeframe(url.searchParams.get("interval") || "15m");
-          const range = normalizeRange(url.searchParams.get("range") || "5d");
-          if (!interval || !range) return errorResponse("Unsupported interval or historical range.", 400);
-          const limitParam = url.searchParams.get("limit");
-          const data = await getBrokerMarketData(env, user.sub, interval, range, {
-            limit: limitParam === null ? undefined : Number(limitParam)
-          });
-          return json(data);
-        } catch (error) {
-          return errorResponse(`Could not retrieve broker candles: ${error.message}`,
-            error.message.includes("authentication") ? 401 : 500);
-        }
-      }
-
-      if (path === "/api/analyze" && request.method === "GET") {
-        try {
-          const user = await getAuthenticatedUser(request);
-          const interval = normalizeTimeframe(url.searchParams.get("interval") || "15m");
-          const range = normalizeRange(url.searchParams.get("range") || "5d");
-          if (!interval || !range) return errorResponse("Unsupported interval or historical range.", 400);
-
-          const candleData = await getBrokerMarketData(env, user.sub, interval, range, { forAnalysis: true });
-          const analysis = calculateAnalysis(candleData, interval, range);
-
-          try {
-            const saved = await saveAnalysisHistory(env, user.sub, analysis, "TECHNICAL");
-            return json({ ...analysis, historySaved: true, historyId: saved.id });
-          } catch (historyError) {
-            return json({ ...analysis, historySaved: false, historyError: historyError.message });
-          }
-        } catch (error) {
-          return errorResponse(error.message, error.message.includes("authentication") ? 401 : 500);
-        }
-      }
-
-      if (path === "/api/analysis/history" && request.method === "GET") {
-        try { return await getAnalysisHistory(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      const historyItemMatch = path.match(/^\/api\/analysis\/history\/([a-f0-9]{32})$/i);
-      if (historyItemMatch && request.method === "GET") {
-        try { return await getAnalysisHistoryItem(request, env, historyItemMatch[1]); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/ai" && request.method === "POST") return await handleAI(request, env);
-
-      if (path === "/api/mt5/pair-code" && request.method === "POST") {
-        try { return await createPairCode(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/pair" && request.method === "POST") {
-        try { return await pairMT5Device(request, env); }
-        catch (error) { return errorResponse(error.message, 400); }
-      }
-
-      if (path === "/api/mt5/devices" && request.method === "GET") {
-        try { return await listMT5Devices(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/heartbeat" && request.method === "POST") {
-        try { return await mt5Heartbeat(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/candles" && request.method === "POST") {
-        try { return await mt5ReceiveCandles(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/candles/latest" && request.method === "GET") {
-        try { return await getLatestBrokerCandles(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/commands" && request.method === "GET") {
-        try { return await mt5GetCommands(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/commands/ack" && request.method === "POST") {
-        try { return await mt5AcknowledgeCommand(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/mt5/reports" && request.method === "POST") {
-        try { return await mt5SubmitReport(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/bot/settings" && request.method === "GET") {
-        try { return await getBotSettings(request, env); }
-        catch (error) { return errorResponse(error.message, 401); }
-      }
-
-      if (path === "/api/bot/settings" && request.method === "POST") {
-        try { return await updateBotSettings(request, env); }
-        catch (error) { return errorResponse(error.message, 400); }
-      }
-
-      return errorResponse("Endpoint not found.", 404);
-    } catch (error) {
-      return errorResponse(error.message || "Internal server error.", 500);
-    }
+  async scheduled(event, env, ctx) {
+    // Scheduled automation is intentionally not enabled here.
+    // A separate scheduler must be designed with per-user
+    // locking and account-state checks before using this hook.
+    // The dashboard can currently invoke /api/automation/run.
   }
 };
+
+// ============================================================
+// END OF WORKER.JS
+// ============================================================
