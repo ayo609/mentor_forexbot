@@ -1484,17 +1484,43 @@ async function loadDiagnostics(){
     throw new Error(result.error||"MT5 diagnostics request failed.");
   }
 
-  // Support the Worker response wrappers while keeping the source authenticated.
-  const broker=
+  // Worker v1.72 returns diagnostics as { success, checks: { broker, ... } }.
+  // Normalize that contract into the dashboard's display model.
+  const checks=result.checks||result.diagnostics?.checks||{};
+  const sourceBroker=
+    checks.broker||
     result.brokerDetails||
     result.diagnostics?.brokerDetails||
     result.diagnostics||
     result.device||
     result.broker||
-    result;
+    null;
+
+  const paired=checks.devicePaired===true;
+  const broker=sourceBroker?{
+    ...sourceBroker,
+    brokerConnection:sourceBroker.connected===true||sourceBroker.brokerConnection===true,
+    accountBalance:sourceBroker.balance??sourceBroker.accountBalance,
+    accountEquity:sourceBroker.equity??sourceBroker.accountEquity,
+    lastSeenAgeSeconds:sourceBroker.heartbeatAgeSeconds??sourceBroker.lastSeenAgeSeconds,
+    lastSeen:sourceBroker.lastSeen||
+      (sourceBroker.heartbeatAgeSeconds!==null&&sourceBroker.heartbeatAgeSeconds!==undefined
+        ?ageText(sourceBroker.heartbeatAgeSeconds)+" ago"
+        :"Not received"),
+    deviceName:sourceBroker.deviceName||(paired?"MT5 device":"No paired device"),
+    accountTradeMode:sourceBroker.accountTradeMode||"UNKNOWN"
+  }:{
+    brokerConnection:false,
+    heartbeatFresh:false,
+    telemetryReceived:false,
+    quoteFresh:false,
+    accountTradeMode:"UNKNOWN",
+    deviceName:"No paired device",
+    reason:checks.devicePaired===false?"No MT5 device is paired to this signed-in account.":"Worker returned no broker telemetry."
+  };
 
   latestBrokerDetails=broker;
-  updateBrokerUI({brokerDetails:broker,brokerSymbol:result.brokerSymbol});
+  updateBrokerUI({brokerDetails:broker,brokerSymbol:broker.symbol||result.brokerSymbol});
   return result;
 }
 
@@ -1544,7 +1570,7 @@ function updateBrokerUI(payload){
   setText("brokerDeviceName",broker.deviceName||"No device");
 
   const notes=[];
-  notes.push(connected?"Broker telemetry is connected.":"Broker connection is not currently confirmed.");
+  notes.push(connected?"Broker telemetry is connected.":(broker.reason||"Broker connection is not currently confirmed."));
   notes.push(quoteFresh?"Broker quote is fresh.":"Broker quote is not confirmed fresh.");
   notes.push(heartbeatFresh?"MT5 heartbeat is fresh.":"MT5 heartbeat is not confirmed fresh.");
   setText("brokerHealthNote",notes.join(" "));
