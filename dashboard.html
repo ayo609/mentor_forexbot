@@ -1927,9 +1927,22 @@ async function runAnalysis(){
   const timeframe=$("analysisTF").value||currentTF;
   const range=$("candleRange").value||"2d";
 
-  const data=await authenticatedRequest(
-    `/api/analyze?interval=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
-  );
+  /*
+    Worker v1.72 contract:
+    POST /api/analyze
+    Firebase Bearer token required.
+    The Worker builds analysis from the paired device's uploaded MT5 candles.
+  */
+  const data=await authenticatedRequest("/api/analyze",{
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json"
+    },
+    body:JSON.stringify({
+      interval:timeframe,
+      range
+    })
+  });
 
   const analysis=extractAnalysis(data);
 
