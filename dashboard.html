@@ -574,8 +574,9 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="data-row"><span>Daily loss limit</span><strong id="serverDailyLimit">—</strong></div>
       <div class="data-row"><span>Maximum open positions</span><strong id="serverMaxPositions">—</strong></div>
       <div class="data-row"><span>Minimum risk/reward</span><strong id="serverMinRR">—</strong></div>
-      <div class="data-row"><span>Automation</span><strong class="red">DISABLED</strong></div>
-      <div class="data-row"><span>Execution mode</span><strong class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Automation</span><strong id="serverAutomationStatus" class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Execution mode</span><strong id="serverExecutionMode" class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Execution policy</span><strong class="green">DEMO ONLY</strong></div>
     </div>
 
     <div class="form-grid" style="margin-top:15px">
@@ -595,15 +596,28 @@ td{font-family:"DM Mono";font-size:10px}
       </div>
 
       <div class="field">
-        <label>Maximum open positions</label>
-        <input type="text" value="1 · Fixed by backend" disabled>
+        <label for="serverMaxPositionsInput">Maximum open positions · 1 to 5</label>
+        <select id="serverMaxPositionsInput">
+          <option value="1">1 position</option>
+          <option value="2">2 positions</option>
+          <option value="3">3 positions</option>
+          <option value="4">4 positions</option>
+          <option value="5">5 positions</option>
+        </select>
+      </div>
+      <div class="field" style="grid-column:1/-1">
+        <label for="serverAutomationInput">DEMO automated trading</label>
+        <select id="serverAutomationInput">
+          <option value="0">Disabled — no new automated trades</option>
+          <option value="1">Enabled — DEMO account only</option>
+        </select>
       </div>
     </div>
 
     <button class="btn gold" id="saveRiskSettingsBtn" style="margin-top:14px">Save Risk Configuration</button>
 
     <p class="help">
-      These are stored configuration values only. They do not enforce risk limits at the broker and do not enable automation or trade execution.
+      Automation is restricted by the Worker and EA to a verified Exness DEMO account. The EA must also have EnableAutomatedExecution=true. The dashboard must remain open for its automation cycle scheduler to run. Live-account execution is not supported.
     </p>
     <div id="riskSettingsMessage" class="help"></div>
   </div>
@@ -761,8 +775,8 @@ td{font-family:"DM Mono";font-size:10px}
 </section>
 
 <div class="footer-note">
-  mentor_forexbot is a market-analysis and decision-support tool.
-  It does not guarantee profitable results or authorize live trade execution.
+  mentor_forexbot is a gold market-analysis and DEMO-automation system.
+  It does not guarantee profitable results and does not support live-account execution.
   External XAUS reference prices may differ from Exness XAUUSDm quotes.
   Always verify prices, spread, contract specifications and risk independently.
 </div>
@@ -825,9 +839,8 @@ let latestBrokerDetails = null;
 let latestRiskSettings = null;
 
 let refreshTimer = null;
-let refreshing = false;
-let candleReq = 0;
-let msgTimer = null;
+let automationTimer = null;
+let automationCycleBusy = false;
 let lastPrice = null;
 let lastAnalysisAt = null;
 let priceLines = [];
@@ -897,17 +910,9 @@ function escapeHTML(value){
 function message(text,type="notice"){
   $("globalMessage").innerHTML =
     `<div class="${type} notice">${escapeHTML(text)}</div>`;
-
-  clearTimeout(msgTimer);
-
-  // Success banners clear themselves; errors stay until replaced or cleared.
-  if(type==="success-notice"){
-    msgTimer=setTimeout(clearMessage,6000);
-  }
 }
 
 function clearMessage(){
-  clearTimeout(msgTimer);
   $("globalMessage").innerHTML="";
 }
 
@@ -1059,6 +1064,7 @@ onAuthStateChanged(auth,async user=>{
 
 $("logoutBtn").addEventListener("click",async()=>{
   if(refreshTimer)clearInterval(refreshTimer);
+  if(automationTimer)clearInterval(automationTimer);
 
   await signOut(auth);
   location.replace("login.html");
@@ -1074,18 +1080,9 @@ function scheduleRefresh(){
 
   if(!seconds)return;
 
-  refreshTimer=setInterval(async()=>{
-    // Skip hidden tabs and never stack overlapping refreshes.
-    if(document.hidden||refreshing||!currentUser)return;
-
-    refreshing=true;
-
-    try{
-      await refreshMarket();
-    }catch(error){
-      console.error(error);
-    }finally{
-      refreshing=false;
+  refreshTimer=setInterval(()=>{
+    if(!document.hidden){
+      refreshMarket().catch(error=>console.error(error));
     }
   },seconds*1000);
 }
@@ -1093,21 +1090,6 @@ function scheduleRefresh(){
 $("autoRefresh").addEventListener("change",()=>{
   store.set("mentor_auto_refresh",$("autoRefresh").value);
   scheduleRefresh();
-});
-
-// Catch up immediately when the tab becomes visible again.
-document.addEventListener("visibilitychange",async()=>{
-  if(document.hidden||!currentUser||refreshing||!chart)return;
-
-  refreshing=true;
-
-  try{
-    await refreshMarket();
-  }catch(error){
-    console.error(error);
-  }finally{
-    refreshing=false;
-  }
 });
 
 /* CHART INDICATORS */
@@ -1141,9 +1123,6 @@ function emaSeries(candles,period){
 
 /* CHART INITIALIZATION */
 async function initializeChart(){
-  // Auth state can fire more than once; never create a second chart.
-  if(chart)return;
-
   if(!window.LightweightCharts){
     throw new Error("Chart library failed to load.");
   }
@@ -1197,7 +1176,7 @@ async function initializeChart(){
 
   if(window.ResizeObserver){
     new ResizeObserver(()=>{
-      if(chart&&container.clientWidth>0){
+      if(chart){
         chart.applyOptions({
           width:container.clientWidth
         });
@@ -1245,7 +1224,6 @@ function normalizeCandles(payload){
 
 /* CANDLE REQUEST */
 async function loadCandles(tf=currentTF){
-  const myReq=++candleReq;
   const range=$("candleRange").value||"2d";
 
   // Clear the previous chart first so failed requests cannot leave old candles looking current.
@@ -1259,9 +1237,6 @@ async function loadCandles(tf=currentTF){
   const data=await authenticatedRequest(
     `/api/candles?interval=${encodeURIComponent(tf)}&range=${encodeURIComponent(range)}`
   );
-
-  // A newer request started while this one was in flight; discard this result.
-  if(myReq!==candleReq)return latestCandles;
 
   if(data.success===false){
     throw new Error(data.error||"Candle request failed.");
@@ -1559,11 +1534,11 @@ function updateBrokerUI(payload){
   setText("brokerConnectionSub",connected?"Authenticated MT5 telemetry received":"No confirmed live broker connection");
   setText("brokerModeValue",mode);
   setText("brokerModeSub",mode==="DEMO"?"Exness demo account":mode==="REAL"?"Exness real account":"Account mode not confirmed");
-  setText("brokerBalanceValue",num(broker.accountBalance)!==null?"$"+fmt(broker.accountBalance):"—");
-  setText("brokerEquityValue",num(broker.accountEquity)!==null?"$"+fmt(broker.accountEquity):"—");
+  setText("brokerBalanceValue",broker.accountBalance!==undefined?"$"+fmt(broker.accountBalance):"—");
+  setText("brokerEquityValue",broker.accountEquity!==undefined?"$"+fmt(broker.accountEquity):"—");
   setText("brokerSymbolValue",broker.symbol||payload.brokerSymbol||"XAUUSDm");
-  setText("brokerBidValue",num(broker.bid)!==null?fmt(broker.bid,3):"—");
-  setText("brokerAskValue",num(broker.ask)!==null?fmt(broker.ask,3):"—");
+  setText("brokerBidValue",broker.bid!==undefined?fmt(broker.bid,3):"—");
+  setText("brokerAskValue",broker.ask!==undefined?fmt(broker.ask,3):"—");
   setText("brokerQuoteFresh",quoteFresh?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`:"Not fresh");
   setText("brokerHeartbeat",broker.lastSeen||"Not received");
   setText("brokerDeviceName",broker.deviceName||"No device");
@@ -1623,7 +1598,7 @@ async function refreshAll(){
     await refreshMarket();
 
     if(latestCandles.length){
-      await runAnalysis();
+      await runAnalysis(false);
     }
 
   }catch(error){
@@ -1678,7 +1653,7 @@ document.querySelectorAll("[data-tf]").forEach(button=>{
 
     try{
       await loadCandles(currentTF);
-      await runAnalysis();
+      await runAnalysis(false);
     }catch(error){
       message(error.message,"error-notice");
     }
@@ -1908,29 +1883,36 @@ function updateAnalysisUI(analysis,data={}){
     drawLevels(analysis);
   }
 
-  // Only overwrite integrity fields the analysis actually supplies, so values
-  // set from the candle payload are not replaced with placeholders.
   const integrity=analysis.dataIntegrity||{};
 
-  if(integrity.completedCandleCount!==undefined){
-    setText("integrityCompleted",integrity.completedCandleCount);
-  }
+  setText(
+    "integrityCompleted",
+    integrity.completedCandleCount??"—"
+  );
 
-  if(integrity.totalCandleCount!==undefined){
-    setText("integrityTotal",integrity.totalCandleCount);
-  }
+  setText(
+    "integrityTotal",
+    integrity.totalCandleCount??"—"
+  );
 
-  if(integrity.coverageHours!==undefined){
-    setText("integrityCoverage",`${Number(integrity.coverageHours).toFixed(2)} hours`);
-  }
+  setText(
+    "integrityCoverage",
+    integrity.coverageHours!==undefined
+      ?`${Number(integrity.coverageHours).toFixed(2)} hours`
+      :"—"
+  );
 
-  if(integrity.latestSampleAgeSeconds!==undefined){
-    setText("integritySampleAge",ageText(integrity.latestSampleAgeSeconds));
-  }
+  setText(
+    "integritySampleAge",
+    integrity.latestSampleAgeSeconds!==undefined
+      ?ageText(integrity.latestSampleAgeSeconds)
+      :"—"
+  );
 
-  if(integrity.priceAlignment!==undefined){
-    setText("integrityAlignment",integrity.priceAlignment);
-  }
+  setText(
+    "integrityAlignment",
+    integrity.priceAlignment??"Not supplied"
+  );
 
   setText(
     "integrityScore",
@@ -1989,10 +1971,6 @@ $("runMultiBtn").addEventListener("click",async()=>{
 
   try{
     currentTF=$("analysisTF").value;
-
-    document.querySelectorAll("[data-tf]").forEach(item=>{
-      item.classList.toggle("active",item.dataset.tf===currentTF);
-    });
 
     await loadCandles(currentTF);
     await runAnalysis();
@@ -2266,17 +2244,26 @@ async function loadRiskSettings(){
     const daily=num(settings.daily_loss_limit_percent)??1.5;
     const positions=num(settings.max_open_positions)??1;
     const rr=num(settings.minimum_risk_reward)??1.5;
+    const automation=Number(settings.automation_enabled)===1;
+    const executionMode=String(settings.execution_mode||"DISABLED").toUpperCase();
 
     setText("serverRiskPercent",`${risk}%`);
     setText("serverDailyLimit",`${daily}%`);
     setText("serverMaxPositions",String(positions));
     setText("serverMinRR",`1:${rr}`);
+    setText("serverAutomationStatus",automation?"ENABLED":"DISABLED");
+    $("serverAutomationStatus").className=automation?"green":"red";
+    setText("serverExecutionMode",executionMode);
+    $("serverExecutionMode").className=automation&&executionMode==="DEMO"?"green":"red";
 
     $("serverRiskInput").value=risk;
     $("serverDailyInput").value=daily;
     $("serverRRInput").value=rr;
+    $("serverMaxPositionsInput").value=String(Math.min(5,Math.max(1,positions)));
+    $("serverAutomationInput").value=automation?"1":"0";
 
     $("riskPercent").value=risk;
+    scheduleAutomationCycle();
 
   }catch(error){
     console.error("Risk settings:",error);
@@ -2287,6 +2274,34 @@ async function loadRiskSettings(){
 
 $("reloadRiskSettingsBtn").addEventListener("click",loadRiskSettings);
 
+// The Worker intentionally has no scheduled() trading loop. While this
+// authenticated dashboard is open, request one guarded automation cycle
+// every 15 seconds when the saved setting is explicitly enabled.
+function scheduleAutomationCycle(){
+  if(automationTimer)clearInterval(automationTimer);
+  automationTimer=null;
+
+  if(!currentUser||Number(latestRiskSettings?.automation_enabled)!==1)return;
+
+  automationTimer=setInterval(async()=>{
+    if(document.hidden||automationCycleBusy||!currentUser)return;
+    automationCycleBusy=true;
+    try{
+      const result=await authenticatedRequest("/api/automation/run",{method:"POST"});
+      if(!result.success&&result.reason){
+        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
+      }else if(result.reason){
+        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
+      }
+    }catch(error){
+      console.error("Automation cycle:",error);
+      $("riskSettingsMessage").textContent="Automation cycle request failed: "+error.message;
+    }finally{
+      automationCycleBusy=false;
+    }
+  },15000);
+}
+
 $("saveRiskSettingsBtn").addEventListener("click",async()=>{
   const button=$("saveRiskSettingsBtn");
 
@@ -2296,6 +2311,12 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
     const risk=Number($("serverRiskInput").value);
     const daily=Number($("serverDailyInput").value);
     const rr=Number($("serverRRInput").value);
+    const positions=Number($("serverMaxPositionsInput").value);
+    const automation=Number($("serverAutomationInput").value)===1;
+
+    if(!Number.isInteger(positions)||positions<1||positions>5){
+      throw new Error("Maximum open positions must be between 1 and 5.");
+    }
 
     if(!(risk>0&&risk<=0.5)){
       throw new Error("Risk per trade must be greater than 0 and no more than 0.5%.");
@@ -2317,8 +2338,9 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
       body:JSON.stringify({
         risk_percent:risk,
         daily_loss_limit_percent:daily,
-        max_open_positions:1,
-        minimum_risk_reward:rr
+        max_open_positions:positions,
+        minimum_risk_reward:rr,
+        automation_enabled:automation?1:0
       })
     });
 
@@ -2326,10 +2348,12 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
       throw new Error(result.error||"Settings were not saved.");
     }
 
-    $("riskSettingsMessage").textContent=
-      "Risk configuration saved. Automation and execution remain disabled.";
+    $("riskSettingsMessage").textContent=automation
+      ? "Settings saved. DEMO automation is enabled in the Worker. Ensure the EA is attached to XAUUSDm on your Exness DEMO account and EnableAutomatedExecution=true. Keep this dashboard open."
+      : "Settings saved. Automation is disabled; no new automated trades will be requested.";
 
     await loadRiskSettings();
+    scheduleAutomationCycle();
 
   }catch(error){
     $("riskSettingsMessage").textContent=
@@ -2376,11 +2400,8 @@ async function loadHistory(){
     history.forEach(item=>{
       const analysis=item.analysis||{};
 
-      // Accept ISO strings, millisecond timestamps and Unix-second timestamps.
-      const rawDate=item.createdAt;
-      const date=typeof rawDate==="number"
-        ?new Date(rawDate<1e12?rawDate*1000:rawDate)
-        :new Date(rawDate);
+      const dateValue=item.createdAt;
+      const date=new Date(dateValue);
 
       const dateText=Number.isNaN(date.getTime())
         ?"Date unavailable"
@@ -2476,16 +2497,10 @@ $("exportCsvBtn").addEventListener("click",()=>{
     "Confidence"
   ];
 
-  // Neutralise spreadsheet formula injection (cells starting with = + - @).
-  const safe=value=>{
-    const text=String(value);
-    return /^[=+\-@]/.test(text)?"'"+text:text;
-  };
-
   const csv=[headers,...historyRows]
     .map(row=>
       row.map(value=>
-        `"${safe(value).replace(/"/g,'""')}"`
+        `"${String(value).replace(/"/g,'""')}"`
       ).join(",")
     )
     .join("\n");
@@ -2498,12 +2513,9 @@ $("exportCsvBtn").addEventListener("click",()=>{
 
   link.href=url;
   link.download="mentor_forexbot_analysis_history.csv";
-  document.body.appendChild(link);
   link.click();
-  link.remove();
 
-  // Revoking immediately can cancel the download in some browsers.
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  URL.revokeObjectURL(url);
 });
 
 /* BACKEND URL SETTINGS */
