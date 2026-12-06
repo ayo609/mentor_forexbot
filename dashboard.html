@@ -1466,7 +1466,7 @@ async function loadHealth(){
   }
 
   latestHealth=health;
-  const backendOnline=health.status==="online";
+  const backendOnline=health.status==="online"||health.status==="healthy";
 
   setConnection(
     backendOnline,
