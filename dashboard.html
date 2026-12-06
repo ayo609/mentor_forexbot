@@ -2030,12 +2030,12 @@ $("runAIBtn").addEventListener("click",async()=>{
     const range=$("candleRange").value||"2d";
 
     /*
-      Worker contract:
-      POST /api/ai
+      Worker v1.72 contract:
+      POST /api/analyze
       JSON body: { interval, range }
       Firebase Bearer token required.
     */
-    const data=await authenticatedRequest("/api/ai",{
+    const data=await authenticatedRequest("/api/analyze",{
       method:"POST",
       headers:{
         "Content-Type":"application/json"
@@ -2050,35 +2050,29 @@ $("runAIBtn").addEventListener("click",async()=>{
       throw new Error(data.error||"AI request was not successful.");
     }
 
-    const result=data.analysis;
+    const result=data;
 
-    if(!result){
-      throw new Error("AI endpoint returned no assessment.");
+    if(!result || !result.success){
+      throw new Error(result?.error||"Analysis endpoint returned no assessment.");
     }
 
-    $("aiOutput").textContent=
-      typeof result==="string"
-        ?result
-        :JSON.stringify(result,null,2);
+    $("aiOutput").textContent=JSON.stringify({
+      symbol:result.symbol,
+      signal:result.signal,
+      trend:result.trend,
+      reason:result.reason,
+      candidate:result.candidate,
+      marketData:result.marketData,
+      executionAllowed:result.executionAllowed,
+      executionMode:result.executionMode,
+      strategyVersion:result.strategyVersion
+    },null,2);
 
-    setText("aiModel",data.model||"Not supplied");
-    setText("aiFallback",data.fallbackUsed?"Yes":"No");
-
-    setText(
-      "aiDirection",
-      data.technicalAnalysis?.signal||
-      data.technicalAnalysis?.action||
-      "See assessment"
-    );
-
-    setText(
-      "aiHistorySaved",
-      data.historySaved?"Yes":"No"
-    );
-
-    if(data.historySaved){
-      await loadHistory();
-    }
+    setText("aiModel","Worker technical analysis");
+    setText("aiFallback","Not applicable");
+    setText("aiDirection",result.signal||"See assessment");
+    setText("aiHistorySaved","Yes");
+    await loadHistory();
 
   }catch(error){
     $("aiOutput").textContent=
