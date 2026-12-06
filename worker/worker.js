@@ -1,6 +1,7 @@
 
 // ============================================================
 // MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
+// VERSION 1.72 — v1.71 EA POSITION REPORTING SUPPORT
 // PART 1 OF 3
 // Core configuration, authentication, D1 access, MT5 data,
 // technical indicators and market-data validation.
@@ -55,6 +56,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 const MAX_RISK_PERCENT = 0.5;
 const MAX_DAILY_LOSS_PERCENT = 2.0;
 const MAX_SPREAD_POINTS = 100;
+const MAX_OPEN_POSITIONS = 5;
 const COMMAND_EXPIRY_SECONDS = 45;
 
 const CORS_HEADERS = {
@@ -1486,13 +1488,14 @@ function calculateDailyDrawdown(record, currentEquity) {
 // ------------------------------------------------------------
 
 async function countOpenTradeReports(db, device) {
+  // A partial close does not mean the broker position is fully closed.
   const result = await db.prepare(`
     SELECT COUNT(*) AS total
     FROM trade_reports
     WHERE user_uid = ?
       AND device_id = ?
       AND symbol = ?
-      AND UPPER(status) IN ('OPEN', 'PLACED', 'EXECUTED')
+      AND UPPER(status) IN ('OPEN', 'PLACED', 'EXECUTED', 'PARTIAL_CLOSED')
   `).bind(
     device.user_uid,
     device.id,
@@ -1607,7 +1610,7 @@ async function evaluateTradeRisk({
   const maxPositions = clamp(
     Math.floor(number(settings.max_open_positions, 1)),
     1,
-    1
+    MAX_OPEN_POSITIONS
   );
 
   const minimumRR = Math.max(
@@ -2623,7 +2626,7 @@ async function mt5SubmitReport(request, env) {
   const db = requireDatabase(env);
 
   const commandId = body.commandId
-    ? String(body.commandId)
+    ? String(body.commandId).slice(0, 80)
     : null;
 
   if (commandId) {
@@ -2641,7 +2644,10 @@ async function mt5SubmitReport(request, env) {
     ).first();
 
     if (!command) {
-      return errorResponse("Trade command does not belong to this device.", 403);
+      return errorResponse(
+        "Trade command does not belong to this device.",
+        403
+      );
     }
   }
 
@@ -2651,19 +2657,34 @@ async function mt5SubmitReport(request, env) {
     return errorResponse("Invalid trade direction.");
   }
 
-  const status = String(body.status || "").toUpperCase();
+  const eventType = String(
+    body.eventType || "COMMAND_REPORT"
+  ).toUpperCase();
+
+  const rawStatus = String(body.status || "").toUpperCase();
 
   const allowedStatuses = [
     "OPEN",
     "PLACED",
     "EXECUTED",
     "CLOSED",
+    "PARTIAL_CLOSED",
     "FAILED",
     "CANCELLED"
   ];
 
-  if (!allowedStatuses.includes(status)) {
+  if (!allowedStatuses.includes(rawStatus)) {
     return errorResponse("Invalid trade report status.");
+  }
+
+  const allowedEvents = [
+    "COMMAND_REPORT",
+    "POSITION_SNAPSHOT",
+    "DEAL_EXIT"
+  ];
+
+  if (!allowedEvents.includes(eventType)) {
+    return errorResponse("Unsupported trade report event type.");
   }
 
   const volume = number(body.volume);
@@ -2674,12 +2695,146 @@ async function mt5SubmitReport(request, env) {
   const profit = number(body.profit);
 
   if (
-    volume !== null && volume <= 0 ||
-    entryPrice !== null && entryPrice <= 0 ||
-    stopLoss !== null && stopLoss <= 0 ||
-    takeProfit !== null && takeProfit <= 0
+    (volume !== null && volume < 0) ||
+    (entryPrice !== null && entryPrice <= 0) ||
+    (stopLoss !== null && stopLoss < 0) ||
+    (takeProfit !== null && takeProfit < 0) ||
+    (exitPrice !== null && exitPrice < 0) ||
+    (profit !== null && !Number.isFinite(profit))
   ) {
-    return errorResponse("Trade report contains invalid numeric values.");
+    return errorResponse(
+      "Trade report contains invalid numeric values."
+    );
+  }
+
+  // Position snapshots and deal-exit events must identify the
+  // MT5 position. This prevents unrelated positions from being
+  // merged into the same database record.
+  const brokerTicket = String(
+    body.brokerTicket || ""
+  ).trim().slice(0, 80) || null;
+
+  const positionId = String(
+    body.positionId || ""
+  ).trim().slice(0, 80) || null;
+
+  if (
+    (eventType === "POSITION_SNAPSHOT" ||
+      eventType === "DEAL_EXIT") &&
+    !brokerTicket &&
+    !positionId
+  ) {
+    return errorResponse(
+      "Position reports require brokerTicket or positionId."
+    );
+  }
+
+  // A partial exit means the position is still open. Store it as
+  // PARTIAL_CLOSED so the dashboard can distinguish it while the
+  // risk engine continues counting it as an open position.
+  const storedStatus = rawStatus;
+
+  const reportJson = {
+    ...body,
+    eventType,
+    positionId,
+    brokerTicket,
+    receivedAt: isoNow()
+  };
+
+  // Locate the existing row by this device's broker ticket first.
+  // If no ticket is supplied, fall back to positionId in report_json.
+  let existing = null;
+
+  if (brokerTicket) {
+    existing = await db.prepare(`
+      SELECT id
+      FROM trade_reports
+      WHERE user_uid = ?
+        AND device_id = ?
+        AND broker_ticket = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).bind(
+      device.user_uid,
+      device.id,
+      brokerTicket
+    ).first();
+  }
+
+  if (!existing && positionId) {
+    const rows = await db.prepare(`
+      SELECT id, report_json
+      FROM trade_reports
+      WHERE user_uid = ?
+        AND device_id = ?
+      ORDER BY created_at DESC
+      LIMIT 200
+    `).bind(
+      device.user_uid,
+      device.id
+    ).all();
+
+    for (const row of rows.results || []) {
+      try {
+        const saved = JSON.parse(row.report_json || "{}");
+        if (String(saved.positionId || "") === positionId) {
+          existing = { id: row.id };
+          break;
+        }
+      } catch {
+        // Ignore malformed historical JSON and continue searching.
+      }
+    }
+  }
+
+  if (existing) {
+    await db.prepare(`
+      UPDATE trade_reports
+      SET
+        command_id = COALESCE(?, command_id),
+        broker_ticket = COALESCE(?, broker_ticket),
+        symbol = ?,
+        direction = ?,
+        volume = COALESCE(?, volume),
+        entry_price = COALESCE(?, entry_price),
+        stop_loss = COALESCE(?, stop_loss),
+        take_profit = COALESCE(?, take_profit),
+        exit_price = COALESCE(?, exit_price),
+        profit = COALESCE(?, profit),
+        status = ?,
+        report_json = ?,
+        created_at = ?
+      WHERE id = ?
+        AND user_uid = ?
+        AND device_id = ?
+    `).bind(
+      commandId,
+      brokerTicket,
+      SYMBOL,
+      direction,
+      volume,
+      entryPrice,
+      stopLoss,
+      takeProfit,
+      exitPrice,
+      profit,
+      storedStatus,
+      JSON.stringify(reportJson),
+      isoNow(),
+      existing.id,
+      device.user_uid,
+      device.id
+    ).run();
+
+    return json({
+      success: true,
+      saved: true,
+      updated: true,
+      reportId: existing.id,
+      eventType,
+      status: storedStatus
+    });
   }
 
   const reportId = randomHex(16);
@@ -2708,7 +2863,7 @@ async function mt5SubmitReport(request, env) {
     device.user_uid,
     device.id,
     commandId,
-    String(body.brokerTicket || "").slice(0, 80) || null,
+    brokerTicket,
     SYMBOL,
     direction,
     volume,
@@ -2717,16 +2872,18 @@ async function mt5SubmitReport(request, env) {
     takeProfit,
     exitPrice,
     profit,
-    status,
-    JSON.stringify(body),
+    storedStatus,
+    JSON.stringify(reportJson),
     isoNow()
   ).run();
 
   return json({
     success: true,
     saved: true,
+    updated: false,
     reportId,
-    status
+    eventType,
+    status: storedStatus
   });
 }
 
@@ -2793,8 +2950,14 @@ async function updateSettingsRoute(request, env) {
     );
   }
 
-  if (maxPositions !== 1) {
-    return errorResponse("Maximum open positions is currently fixed at 1.");
+  if (
+    !Number.isInteger(maxPositions) ||
+    maxPositions < 1 ||
+    maxPositions > MAX_OPEN_POSITIONS
+  ) {
+    return errorResponse(
+      `Maximum open positions must be between 1 and ${MAX_OPEN_POSITIONS}.`
+    );
   }
 
   if (minimumRR < 1.5 || minimumRR > 5) {
@@ -3318,5 +3481,5 @@ export default {
 };
 
 // ============================================================
-// END OF WORKER.JS
+// END OF WORKER.JS — VERSION 1.72
 // ============================================================
