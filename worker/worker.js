@@ -1,7 +1,7 @@
 
 // ============================================================
 // MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// VERSION 1.73 — DASHBOARD ANALYSIS AND SPOT RESPONSE COMPATIBILITY
+// VERSION 1.74 — AUTOMATION, POSITION IDENTITY AND RISK HARDENING
 // PART 1 OF 3
 // Core configuration, authentication, D1 access, MT5 data,
 // technical indicators and market-data validation.
@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   execution_mode: "DISABLED",
   risk_percent: 0.25,
   daily_loss_limit_percent: 1.5,
-  max_open_positions: 1,
+  max_open_positions: 3,
   minimum_risk_reward: 1.5
 });
 
@@ -57,7 +57,10 @@ const MAX_RISK_PERCENT = 0.5;
 const MAX_DAILY_LOSS_PERCENT = 2.0;
 const MAX_SPREAD_POINTS = 100;
 const MAX_OPEN_POSITIONS = 5;
+const MAX_AGGREGATE_RISK_PERCENT = 1.0;
 const COMMAND_EXPIRY_SECONDS = 45;
+const MIN_COMMAND_COOLDOWN_SECONDS = 300;
+const MAX_SCHEDULED_USERS = 25;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -1259,11 +1262,22 @@ ${JSON.stringify(summary)}
 // ------------------------------------------------------------
 
 function validateDemoAccount(device) {
+  if (!device) return false;
+
   const mode = String(device.account_trade_mode || "")
     .trim()
     .toUpperCase();
+  const status = parseStatusJson(device);
+  const company = String(
+    status.brokerCompany || device.broker || ""
+  ).trim();
+  const server = String(status.brokerServer || "").trim();
 
-  return mode === "DEMO";
+  // Do not rely on the paired device label alone. Require a fresh MT5
+  // heartbeat identifying an Exness server and DEMO account mode.
+  return mode === "DEMO" &&
+    /exness/i.test(company) &&
+    /exness/i.test(server);
 }
 
 function getBrokerMetrics(device) {
@@ -1284,7 +1298,10 @@ function getBrokerMetrics(device) {
       number(device.symbol_trade_allowed, 0) === 1,
     accountTradeAllowed:
       status.accountTradeAllowed === true ||
-      number(status.accountTradeAllowed, 0) === 1
+      number(status.accountTradeAllowed, 0) === 1,
+    terminalConnected:
+      status.terminalConnected === true ||
+      number(status.terminalConnected, 0) === 1
   };
 }
 
@@ -1487,24 +1504,123 @@ function calculateDailyDrawdown(record, currentEquity) {
 // OPEN POSITION / PENDING COMMAND CHECKS
 // ------------------------------------------------------------
 
-async function countOpenTradeReports(db, device) {
-  // A partial close does not mean the broker position is fully closed.
+async function getOpenTradeReportRows(db, device) {
   const result = await db.prepare(`
-    SELECT COUNT(*) AS total
+    SELECT
+      id,
+      command_id,
+      broker_ticket,
+      volume,
+      entry_price,
+      stop_loss,
+      status,
+      report_json
     FROM trade_reports
     WHERE user_uid = ?
       AND device_id = ?
       AND symbol = ?
       AND UPPER(status) IN ('OPEN', 'PLACED', 'EXECUTED', 'PARTIAL_CLOSED')
+    ORDER BY created_at DESC
   `).bind(
     device.user_uid,
     device.id,
     SYMBOL
-  ).first();
+  ).all();
 
-  return number(result?.total, 0);
+  return result.results || [];
 }
 
+function uniqueOpenTradeReports(rows) {
+  const unique = new Map();
+
+  for (const row of rows) {
+    let saved = {};
+    try {
+      saved = JSON.parse(row.report_json || "{}");
+    } catch {
+      saved = {};
+    }
+
+    // A full command ID joins the initial order acknowledgement to later
+    // MT5 position snapshots. Older records fall back to the stable MT5
+    // position identifier, then the broker ticket.
+    const key = row.command_id
+      ? `command:${row.command_id}`
+      : saved.positionId
+        ? `position:${saved.positionId}`
+        : row.broker_ticket
+          ? `ticket:${row.broker_ticket}`
+          : `row:${row.id}`;
+
+    if (!unique.has(key)) unique.set(key, row);
+  }
+
+  return [...unique.values()];
+}
+
+async function countOpenTradeReports(db, device) {
+  const rows = await getOpenTradeReportRows(db, device);
+  return uniqueOpenTradeReports(rows).length;
+}
+
+async function calculateAggregateOpenRisk(db, device, metrics) {
+  if (
+    !Number.isFinite(metrics.tickSize) || metrics.tickSize <= 0 ||
+    !Number.isFinite(metrics.tickValue) || metrics.tickValue <= 0
+  ) {
+    return {
+      valid: false,
+      reason: "Broker tick-size or tick-value data is unavailable for aggregate risk validation."
+    };
+  }
+
+  const rows = uniqueOpenTradeReports(
+    await getOpenTradeReportRows(db, device)
+  );
+
+  let totalRisk = 0;
+  const positions = [];
+
+  for (const row of rows) {
+    const volume = number(row.volume);
+    const entry = number(row.entry_price);
+    const stop = number(row.stop_loss);
+
+    // An open trade without a valid stop is unbounded from the server's
+    // perspective. Fail closed instead of approving another position.
+    if (
+      volume === null || volume <= 0 ||
+      entry === null || entry <= 0 ||
+      stop === null || stop <= 0 ||
+      Math.abs(entry - stop) <= 0
+    ) {
+      return {
+        valid: false,
+        reason: "An existing open position has incomplete SL-risk data; new entries are blocked."
+      };
+    }
+
+    const risk = (Math.abs(entry - stop) / metrics.tickSize) *
+      metrics.tickValue * volume;
+
+    if (!Number.isFinite(risk) || risk < 0) {
+      return {
+        valid: false,
+        reason: "Unable to calculate aggregate risk for an existing position."
+      };
+    }
+
+    totalRisk += risk;
+    positions.push({ reportId: row.id, risk });
+  }
+
+  return {
+    valid: true,
+    totalRisk: round(totalRisk, 2),
+    positionCount: rows.length,
+    positions
+  };
+}
 async function hasActiveCommand(db, device) {
   const result = await db.prepare(`
     SELECT id
@@ -1558,10 +1674,14 @@ async function evaluateTradeRisk({
 
   const metrics = getBrokerMetrics(device);
 
-  if (!metrics.symbolTradeAllowed || !metrics.accountTradeAllowed) {
+  if (
+    !metrics.symbolTradeAllowed ||
+    !metrics.accountTradeAllowed ||
+    !metrics.terminalConnected
+  ) {
     return {
       approved: false,
-      reason: "Broker or symbol trading permission is disabled."
+      reason: "Terminal, account or symbol trading permission is disabled."
     };
   }
 
@@ -1608,7 +1728,7 @@ async function evaluateTradeRisk({
   );
 
   const maxPositions = clamp(
-    Math.floor(number(settings.max_open_positions, 1)),
+    Math.floor(number(settings.max_open_positions, DEFAULT_SETTINGS.max_open_positions)),
     1,
     MAX_OPEN_POSITIONS
   );
@@ -1650,6 +1770,30 @@ async function evaluateTradeRisk({
     return {
       approved: false,
       reason: "An active trade command already exists."
+    };
+  }
+
+  const cooldownSince = new Date(
+    Date.now() - MIN_COMMAND_COOLDOWN_SECONDS * 1000
+  ).toISOString();
+  const recentCommand = await db.prepare(`
+    SELECT id
+    FROM trade_commands
+    WHERE user_uid = ?
+      AND device_id = ?
+      AND command_type = 'OPEN_MARKET'
+      AND created_at > ?
+    LIMIT 1
+  `).bind(
+    device.user_uid,
+    device.id,
+    cooldownSince
+  ).first();
+
+  if (recentCommand) {
+    return {
+      approved: false,
+      reason: "A trade was already queued or executed during the current five-minute signal window."
     };
   }
 
@@ -1754,6 +1898,28 @@ async function evaluateTradeRisk({
     };
   }
 
+  const aggregate = await calculateAggregateOpenRisk(db, device, metrics);
+
+  if (!aggregate.valid) {
+    return {
+      approved: false,
+      reason: aggregate.reason
+    };
+  }
+
+  const aggregateRiskCap = equity *
+    (MAX_AGGREGATE_RISK_PERCENT / 100);
+
+  if (aggregate.totalRisk + sizing.estimatedRisk > aggregateRiskCap) {
+    return {
+      approved: false,
+      reason: "The new position would exceed the 1.00% aggregate open-risk ceiling.",
+      aggregateOpenRisk: aggregate.totalRisk,
+      proposedRisk: sizing.estimatedRisk,
+      aggregateRiskCap: round(aggregateRiskCap, 2)
+    };
+  }
+
   return {
     approved: true,
     symbol: SYMBOL,
@@ -1770,6 +1936,8 @@ async function evaluateTradeRisk({
     balance,
     spreadPoints: metrics.spreadPoints,
     dailyDrawdownPercent: daily.drawdownPercent,
+    aggregateOpenRisk: aggregate.totalRisk,
+    aggregateRiskCap: round(aggregateRiskCap, 2),
     strategyVersion: STRATEGY_VERSION
   };
 }
@@ -1827,6 +1995,14 @@ async function createTradeCommand(db, device, risk, candidate, ai) {
         AND status IN ('PENDING', 'RECEIVED')
         AND expires_at > ?
     )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM trade_commands
+      WHERE user_uid = ?
+        AND device_id = ?
+        AND command_type = 'OPEN_MARKET'
+        AND created_at > ?
+    )
   `).bind(
     commandId,
     device.user_uid,
@@ -1836,13 +2012,16 @@ async function createTradeCommand(db, device, risk, candidate, ai) {
     expires.toISOString(),
     device.user_uid,
     device.id,
-    now.toISOString()
+    now.toISOString(),
+    device.user_uid,
+    device.id,
+    new Date(now.getTime() - MIN_COMMAND_COOLDOWN_SECONDS * 1000).toISOString()
   ).run();
 
   if (number(insert.meta?.changes, 0) !== 1) {
     return {
       created: false,
-      reason: "Another active command exists."
+      reason: "An active command exists or the five-minute signal cooldown is active."
     };
   }
 
@@ -2454,8 +2633,6 @@ async function mt5GetCommands(request, env) {
       AND expires_at <= ?
   `).bind(device.id, isoNow()).run();
 
-  // A command is claimed once. The conditional UPDATE prevents
-  // another polling request from claiming the same PENDING row.
   const claimed = await db.prepare(`
     UPDATE trade_commands
     SET status = 'RECEIVED',
@@ -2491,18 +2668,13 @@ async function mt5GetCommands(request, env) {
   }
 
   let payload;
-
   try {
     payload = JSON.parse(claimed.payload);
   } catch {
     await db.prepare(`
       UPDATE trade_commands
-      SET status = 'FAILED',
-          completed_at = ?,
-          result = ?
-      WHERE id = ?
-        AND device_id = ?
-        AND status = 'RECEIVED'
+      SET status = 'FAILED', completed_at = ?, result = ?
+      WHERE id = ? AND device_id = ? AND status = 'RECEIVED'
     `).bind(
       isoNow(),
       JSON.stringify({ error: "Stored command payload is invalid." }),
@@ -2513,14 +2685,37 @@ async function mt5GetCommands(request, env) {
     return errorResponse("Stored trade command is invalid.", 500);
   }
 
-  // Recheck account mode immediately before returning the command.
-  const freshDevice = await getDeviceById(
-    db,
-    device.id,
-    device.user_uid
-  );
+  const freshDevice = await getDeviceById(db, device.id, device.user_uid);
+  const settings = await getBotSettings(db, device.user_uid);
+  const connection = getBrokerConnectionStatus(freshDevice);
+  const metrics = freshDevice ? getBrokerMetrics(freshDevice) : {};
 
-  if (!validateDemoAccount(freshDevice)) {
+  let blockReason = "";
+  if (!freshDevice) {
+    blockReason = "Paired device no longer exists.";
+  } else if (!validateDemoAccount(freshDevice)) {
+    blockReason = "Account is not an Exness DEMO account.";
+  } else if (
+    number(settings.automation_enabled, 0) !== 1 ||
+    String(settings.execution_mode || "").toUpperCase() !== "DEMO"
+  ) {
+    blockReason = "Automation was disabled or execution mode is not DEMO.";
+  } else if (!connection.connected || !connection.quoteFresh) {
+    blockReason = connection.reason || "MT5 connection or quote is stale.";
+  } else if (
+    !metrics.accountTradeAllowed ||
+    !metrics.symbolTradeAllowed ||
+    !metrics.terminalConnected
+  ) {
+    blockReason = "Terminal, account or symbol trading permission is disabled.";
+  } else if (
+    metrics.spreadPoints === null ||
+    metrics.spreadPoints > MAX_SPREAD_POINTS
+  ) {
+    blockReason = "Spread is missing or exceeds the server limit.";
+  }
+
+  if (blockReason) {
     await db.prepare(`
       UPDATE trade_commands
       SET status = 'FAILED',
@@ -2531,12 +2726,17 @@ async function mt5GetCommands(request, env) {
         AND status = 'RECEIVED'
     `).bind(
       isoNow(),
-      JSON.stringify({ error: "Account is not DEMO." }),
+      JSON.stringify({ error: blockReason }),
       claimed.id,
       device.id
     ).run();
 
-    return errorResponse("Execution blocked: account is not DEMO.", 403);
+    return json({
+      success: true,
+      command: null,
+      executionMode: "BLOCKED",
+      reason: blockReason
+    });
   }
 
   return json({
@@ -2551,7 +2751,6 @@ async function mt5GetCommands(request, env) {
     executionMode: "DEMO"
   });
 }
-
 // ------------------------------------------------------------
 // MT5 COMMAND ACKNOWLEDGEMENT
 // ------------------------------------------------------------
@@ -2619,173 +2818,196 @@ async function mt5SubmitReport(request, env) {
   const device = await requireDevice(request, env);
   const body = await readJsonBody(request);
 
-  if (!body) {
-    return errorResponse("Invalid trade report.");
-  }
+  if (!body) return errorResponse("Invalid trade report.");
 
   const db = requireDatabase(env);
-
-  const commandId = body.commandId
-    ? String(body.commandId).slice(0, 80)
-    : null;
-
-  if (commandId) {
-    const command = await db.prepare(`
-      SELECT id, status, payload
-      FROM trade_commands
-      WHERE id = ?
-        AND user_uid = ?
-        AND device_id = ?
-      LIMIT 1
-    `).bind(
-      commandId,
-      device.user_uid,
-      device.id
-    ).first();
-
-    if (!command) {
-      return errorResponse(
-        "Trade command does not belong to this device.",
-        403
-      );
-    }
-  }
-
+  const eventType = String(body.eventType || "COMMAND_REPORT").toUpperCase();
+  const rawStatus = String(body.status || "").toUpperCase();
   const direction = String(body.direction || "").toUpperCase();
 
   if (!["BUY", "SELL"].includes(direction)) {
     return errorResponse("Invalid trade direction.");
   }
 
-  const eventType = String(
-    body.eventType || "COMMAND_REPORT"
-  ).toUpperCase();
-
-  const rawStatus = String(body.status || "").toUpperCase();
-
   const allowedStatuses = [
-    "OPEN",
-    "PLACED",
-    "EXECUTED",
-    "CLOSED",
-    "PARTIAL_CLOSED",
-    "FAILED",
-    "CANCELLED"
+    "OPEN", "PLACED", "EXECUTED", "CLOSED", "PARTIAL_CLOSED",
+    "FAILED", "CANCELLED"
   ];
+  const allowedEvents = ["COMMAND_REPORT", "POSITION_SNAPSHOT", "DEAL_EXIT"];
 
   if (!allowedStatuses.includes(rawStatus)) {
     return errorResponse("Invalid trade report status.");
   }
-
-  const allowedEvents = [
-    "COMMAND_REPORT",
-    "POSITION_SNAPSHOT",
-    "DEAL_EXIT"
-  ];
-
   if (!allowedEvents.includes(eventType)) {
     return errorResponse("Unsupported trade report event type.");
   }
 
-  const volume = number(body.volume);
-  const entryPrice = number(body.entryPrice);
-  const stopLoss = number(body.stopLoss);
-  const takeProfit = number(body.takeProfit);
-  const exitPrice = number(body.exitPrice);
+  let commandId = body.commandId ? String(body.commandId).trim() : null;
+  const commandIdPrefix = body.commandIdPrefix
+    ? String(body.commandIdPrefix).trim().toLowerCase()
+    : null;
+
+  if (commandId && !/^[a-f0-9]{32}$/i.test(commandId)) {
+    return errorResponse("Invalid trade command ID.");
+  }
+
+  if (!commandId && commandIdPrefix) {
+    if (!/^[a-f0-9]{12,32}$/.test(commandIdPrefix)) {
+      return errorResponse("Invalid trade command ID prefix.");
+    }
+
+    const matches = await db.prepare(`
+      SELECT id
+      FROM trade_commands
+      WHERE user_uid = ?
+        AND device_id = ?
+        AND id LIKE ?
+      LIMIT 2
+    `).bind(
+      device.user_uid,
+      device.id,
+      `${commandIdPrefix}%`
+    ).all();
+
+    const found = matches.results || [];
+    if (found.length > 1) {
+      return errorResponse("Trade command prefix is ambiguous.", 409);
+    }
+    if (found.length === 1) commandId = found[0].id;
+  }
+
+  if (commandId) {
+    const command = await db.prepare(`
+      SELECT id
+      FROM trade_commands
+      WHERE id = ?
+        AND user_uid = ?
+        AND device_id = ?
+      LIMIT 1
+    `).bind(commandId, device.user_uid, device.id).first();
+
+    if (!command) {
+      return errorResponse("Trade command does not belong to this device.", 403);
+    }
+  }
+
+  const volumeRaw = number(body.volume);
+  const entryRaw = number(body.entryPrice);
+  const stopRaw = number(body.stopLoss);
+  const targetRaw = number(body.takeProfit);
+  const exitRaw = number(body.exitPrice);
   const profit = number(body.profit);
 
   if (
-    (volume !== null && volume < 0) ||
-    (entryPrice !== null && entryPrice <= 0) ||
-    (stopLoss !== null && stopLoss < 0) ||
-    (takeProfit !== null && takeProfit < 0) ||
-    (exitPrice !== null && exitPrice < 0) ||
+    (volumeRaw !== null && volumeRaw < 0) ||
+    (entryRaw !== null && entryRaw < 0) ||
+    (stopRaw !== null && stopRaw < 0) ||
+    (targetRaw !== null && targetRaw < 0) ||
+    (exitRaw !== null && exitRaw < 0) ||
     (profit !== null && !Number.isFinite(profit))
   ) {
-    return errorResponse(
-      "Trade report contains invalid numeric values."
-    );
+    return errorResponse("Trade report contains invalid numeric values.");
   }
 
-  // Position snapshots and deal-exit events must identify the
-  // MT5 position. This prevents unrelated positions from being
-  // merged into the same database record.
-  const brokerTicket = String(
-    body.brokerTicket || ""
-  ).trim().slice(0, 80) || null;
+  // Zero is used by the EA when a closed position no longer has a live SL/TP.
+  // Treat it as missing so the last valid protective levels remain in D1.
+  const volume = volumeRaw !== null && volumeRaw > 0 ? volumeRaw : null;
+  const entryPrice = entryRaw !== null && entryRaw > 0 ? entryRaw : null;
+  const stopLoss = stopRaw !== null && stopRaw > 0 ? stopRaw : null;
+  const takeProfit = targetRaw !== null && targetRaw > 0 ? targetRaw : null;
+  const exitPrice = exitRaw !== null && exitRaw > 0 ? exitRaw : null;
 
-  const positionId = String(
-    body.positionId || ""
-  ).trim().slice(0, 80) || null;
+  const brokerTicket = String(body.brokerTicket || "").trim().slice(0, 80) || null;
+  const positionId = String(body.positionId || "").trim().slice(0, 80) || null;
 
   if (
-    (eventType === "POSITION_SNAPSHOT" ||
-      eventType === "DEAL_EXIT") &&
-    !brokerTicket &&
-    !positionId
+    (eventType === "POSITION_SNAPSHOT" || eventType === "DEAL_EXIT") &&
+    !brokerTicket && !positionId
   ) {
-    return errorResponse(
-      "Position reports require brokerTicket or positionId."
-    );
+    return errorResponse("Position reports require brokerTicket or positionId.");
   }
-
-  // A partial exit means the position is still open. Store it as
-  // PARTIAL_CLOSED so the dashboard can distinguish it while the
-  // risk engine continues counting it as an open position.
-  const storedStatus = rawStatus;
 
   const reportJson = {
     ...body,
+    commandId,
     eventType,
     positionId,
     brokerTicket,
+    floatingProfit: eventType === "POSITION_SNAPSHOT" ? profit : null,
     receivedAt: isoNow()
   };
 
-  // Locate the existing row by this device's broker ticket first.
-  // If no ticket is supplied, fall back to positionId in report_json.
   let existing = null;
 
-  if (brokerTicket) {
+  // 1. The command ID links the initial PLACED acknowledgement to the
+  // later position snapshot even when MT5 order ticket != position ticket.
+  if (commandId) {
     existing = await db.prepare(`
-      SELECT id
+      SELECT id, status, profit
+      FROM trade_reports
+      WHERE user_uid = ?
+        AND device_id = ?
+        AND command_id = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).bind(device.user_uid, device.id, commandId).first();
+  }
+
+  // 2. Older EA reports may not carry a command ID; use the stable MT5
+  // POSITION_IDENTIFIER stored in report_json.
+  if (!existing && positionId) {
+    const rows = await db.prepare(`
+      SELECT id, status, profit, report_json
+      FROM trade_reports
+      WHERE user_uid = ?
+        AND device_id = ?
+      ORDER BY created_at DESC
+      LIMIT 500
+    `).bind(device.user_uid, device.id).all();
+
+    for (const row of rows.results || []) {
+      try {
+        const saved = JSON.parse(row.report_json || "{}");
+        if (String(saved.positionId || "") === positionId) {
+          existing = row;
+          break;
+        }
+      } catch {
+        // Ignore malformed historical report JSON.
+      }
+    }
+  }
+
+  // 3. Last-resort fallback for command reports and older MT5 tickets.
+  if (!existing && brokerTicket) {
+    existing = await db.prepare(`
+      SELECT id, status, profit
       FROM trade_reports
       WHERE user_uid = ?
         AND device_id = ?
         AND broker_ticket = ?
       ORDER BY created_at DESC
       LIMIT 1
-    `).bind(
-      device.user_uid,
-      device.id,
-      brokerTicket
-    ).first();
+    `).bind(device.user_uid, device.id, brokerTicket).first();
   }
 
-  if (!existing && positionId) {
-    const rows = await db.prepare(`
-      SELECT id, report_json
-      FROM trade_reports
-      WHERE user_uid = ?
-        AND device_id = ?
-      ORDER BY created_at DESC
-      LIMIT 200
-    `).bind(
-      device.user_uid,
-      device.id
-    ).all();
+  let storedStatus = rawStatus;
+  if (
+    existing &&
+    eventType === "POSITION_SNAPSHOT" &&
+    String(existing.status || "").toUpperCase() === "PARTIAL_CLOSED" &&
+    rawStatus === "OPEN"
+  ) {
+    storedStatus = "PARTIAL_CLOSED";
+  }
 
-    for (const row of rows.results || []) {
-      try {
-        const saved = JSON.parse(row.report_json || "{}");
-        if (String(saved.positionId || "") === positionId) {
-          existing = { id: row.id };
-          break;
-        }
-      } catch {
-        // Ignore malformed historical JSON and continue searching.
-      }
-    }
+  // Position snapshots carry floating P/L; deal-exit events carry realized
+  // P/L. Preserve realized P/L and accumulate each partial/final exit once.
+  let profitToStore = profit;
+  if (eventType === "POSITION_SNAPSHOT") {
+    profitToStore = null;
+  } else if (eventType === "DEAL_EXIT" && profit !== null && existing) {
+    profitToStore = number(existing.profit, 0) + profit;
   }
 
   if (existing) {
@@ -2818,7 +3040,7 @@ async function mt5SubmitReport(request, env) {
       stopLoss,
       takeProfit,
       exitPrice,
-      profit,
+      profitToStore,
       storedStatus,
       JSON.stringify(reportJson),
       isoNow(),
@@ -2832,31 +3054,18 @@ async function mt5SubmitReport(request, env) {
       saved: true,
       updated: true,
       reportId: existing.id,
+      commandLinked: Boolean(commandId),
       eventType,
       status: storedStatus
     });
   }
 
   const reportId = randomHex(16);
-
   await db.prepare(`
     INSERT INTO trade_reports (
-      id,
-      user_uid,
-      device_id,
-      command_id,
-      broker_ticket,
-      symbol,
-      direction,
-      volume,
-      entry_price,
-      stop_loss,
-      take_profit,
-      exit_price,
-      profit,
-      status,
-      report_json,
-      created_at
+      id, user_uid, device_id, command_id, broker_ticket, symbol,
+      direction, volume, entry_price, stop_loss, take_profit,
+      exit_price, profit, status, report_json, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
     reportId,
@@ -2871,7 +3080,7 @@ async function mt5SubmitReport(request, env) {
     stopLoss,
     takeProfit,
     exitPrice,
-    profit,
+    profitToStore,
     storedStatus,
     JSON.stringify(reportJson),
     isoNow()
@@ -2882,11 +3091,11 @@ async function mt5SubmitReport(request, env) {
     saved: true,
     updated: false,
     reportId,
+    commandLinked: Boolean(commandId),
     eventType,
     status: storedStatus
   });
 }
-
 // ------------------------------------------------------------
 // BOT SETTINGS
 // ------------------------------------------------------------
@@ -3482,9 +3691,6 @@ async function handleRequest(request, env) {
       return chartRoute(request, env);
     }
 
-    // Support both methods for compatibility with existing dashboard
-    // clients. GET accepts interval/range query parameters; analysis
-    // continues to use the latest validated broker candles from MT5.
     if ((method === "GET" || method === "POST") && path === "/api/analyze") {
       return analyzeRoute(request, env);
     }
@@ -3527,13 +3733,41 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    // Scheduled automation is intentionally not enabled here.
-    // A separate scheduler must be designed with per-user
-    // locking and account-state checks before using this hook.
-    // The dashboard can currently invoke /api/automation/run.
+    const task = (async () => {
+      const db = requireDatabase(env);
+      const result = await db.prepare(`
+        SELECT user_uid
+        FROM bot_settings
+        WHERE automation_enabled = 1
+          AND UPPER(execution_mode) = 'DEMO'
+        ORDER BY updated_at DESC
+        LIMIT ?
+      `).bind(MAX_SCHEDULED_USERS).all();
+
+      const users = result.results || [];
+      for (const row of users) {
+        const userUid = String(row.user_uid || "");
+        if (!userUid) continue;
+
+        try {
+          const device = await getLatestDevice(db, userUid);
+          if (!device) continue;
+          await runAutomatedTradingCycle(env, userUid, device);
+        } catch (error) {
+          // A failure for one user/device must not stop other scheduled cycles.
+          console.error("[MFB SCHEDULED] Cycle failed:", userUid, error?.message || error);
+        }
+      }
+    })();
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(task);
+    } else {
+      await task;
+    }
   }
 };
 
 // ============================================================
-// END OF WORKER.JS — VERSION 1.73
+// END OF WORKER.JS — VERSION 1.74
 // ============================================================
