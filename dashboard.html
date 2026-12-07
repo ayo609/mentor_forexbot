@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#080d18">
 <title>mentor_forexbot | Gold Intelligence Terminal</title>
-<!-- Dashboard automation-control release: v1.80 (Worker v1.74 / EA v1.73) -->
+<!-- Dashboard automation-control release: v1.81 (Worker v1.74 / EA v1.73) -->
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -141,6 +141,14 @@ td{font-family:"DM Mono";font-size:10px}
 @media(prefers-reduced-motion:reduce){
 *{animation:none!important;transition:none!important}
 }
+
+/* Always-visible automation control */
+#globalAutomationDock{position:fixed;right:22px;bottom:20px;z-index:99999;width:min(390px,calc(100vw - 28px));padding:15px 16px;background:#111d30;border:2px solid #e9b949;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.65);display:flex;align-items:center;justify-content:space-between;gap:14px}
+#globalAutomationDock .dock-title{font-size:11px;font-weight:800;letter-spacing:1px;color:#e9b949}
+#globalAutomationDock .dock-status{font-family:"DM Mono",monospace;font-size:13px;font-weight:700;margin-top:6px}
+#globalAutomationDock button{min-width:155px;min-height:46px;font-size:12px;font-weight:900;white-space:normal}
+@media(max-width:600px){#globalAutomationDock{right:10px;bottom:10px;width:calc(100vw - 20px);padding:12px}#globalAutomationDock button{min-width:135px}}
+
 </style>
 </head>
 
@@ -795,6 +803,15 @@ td{font-family:"DM Mono";font-size:10px}
 </div>
 
 </main>
+</div>
+
+
+<div id="globalAutomationDock" role="region" aria-label="Automatic trading control">
+  <div>
+    <div class="dock-title">AUTOMATIC TRADING</div>
+    <div class="dock-status" id="globalAutoTradeStatus">CHECKING STATUS…</div>
+  </div>
+  <button class="btn gold" id="globalAutoTradeButton" type="button">LOAD STATUS</button>
 </div>
 
 <script type="module">
@@ -2340,6 +2357,10 @@ function updateAutomaticTradeControl(enabled){
   button.textContent=enabled?"STOP AUTOMATIC TRADING":"START AUTOMATIC TRADING";
   button.className=enabled?"btn":"btn gold";
   button.dataset.enabled=enabled?"1":"0";
+  const dockStatus=$("globalAutoTradeStatus");
+  const dockButton=$("globalAutoTradeButton");
+  if(dockStatus)dockStatus.textContent=enabled?"ENABLED · DEMO ONLY":"DISABLED · SAFE";
+  if(dockButton){dockButton.textContent=enabled?"STOP AUTOMATION":"START AUTOMATION";dockButton.className=enabled?"btn":"btn gold";dockButton.dataset.enabled=enabled?"1":"0";}
 }
 
 $("automaticTradeToggleBtn").addEventListener("click",()=>{
@@ -2355,6 +2376,11 @@ $("automaticTradeToggleBtn").addEventListener("click",()=>{
   $("serverAutomationInput").value=nextEnabled?"1":"0";
   $("automaticTradeControlMessage").textContent="Saving automation setting...";
   $("saveRiskSettingsBtn").click();
+});
+
+// The fixed bottom control mirrors the Risk Configuration control.
+$("globalAutoTradeButton").addEventListener("click",()=>{
+  $("automaticTradeToggleBtn").click();
 });
 
 // Automated cycles are executed by the Cloudflare Worker's scheduled()
