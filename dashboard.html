@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#080d18">
 <title>mentor_forexbot | Gold Intelligence Terminal</title>
+<!-- Dashboard compatibility release: v1.79 (Worker v1.74 / EA v1.73) -->
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -617,7 +618,7 @@ td{font-family:"DM Mono";font-size:10px}
     <button class="btn gold" id="saveRiskSettingsBtn" style="margin-top:14px">Save Risk Configuration</button>
 
     <p class="help">
-      Automation is restricted by the Worker and EA to a verified Exness DEMO account. The EA must also have EnableAutomatedExecution=true. The dashboard must remain open for its automation cycle scheduler to run. Live-account execution is not supported.
+      Automation is restricted by the Worker and EA to a verified Exness DEMO account. The EA must also have EnableAutomatedExecution=true. The Cloudflare Worker Cron Trigger runs the automation cycle independently, so the dashboard can be closed after configuration. Live-account execution is not supported.
     </p>
     <div id="riskSettingsMessage" class="help"></div>
   </div>
@@ -2317,32 +2318,12 @@ async function loadRiskSettings(){
 
 $("reloadRiskSettingsBtn").addEventListener("click",loadRiskSettings);
 
-// The Worker intentionally has no scheduled() trading loop. While this
-// authenticated dashboard is open, request one guarded automation cycle
-// every 15 seconds when the saved setting is explicitly enabled.
+// Automated cycles are executed by the Cloudflare Worker's scheduled()
+// handler. The dashboard deliberately does not run a second client-side
+// scheduler, so closing the browser does not stop the server-side schedule.
 function scheduleAutomationCycle(){
   if(automationTimer)clearInterval(automationTimer);
   automationTimer=null;
-
-  if(!currentUser||Number(latestRiskSettings?.automation_enabled)!==1)return;
-
-  automationTimer=setInterval(async()=>{
-    if(document.hidden||automationCycleBusy||!currentUser)return;
-    automationCycleBusy=true;
-    try{
-      const result=await authenticatedRequest("/api/automation/run",{method:"POST"});
-      if(!result.success&&result.reason){
-        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
-      }else if(result.reason){
-        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
-      }
-    }catch(error){
-      console.error("Automation cycle:",error);
-      $("riskSettingsMessage").textContent="Automation cycle request failed: "+error.message;
-    }finally{
-      automationCycleBusy=false;
-    }
-  },15000);
 }
 
 $("saveRiskSettingsBtn").addEventListener("click",async()=>{
@@ -2392,7 +2373,7 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
     }
 
     $("riskSettingsMessage").textContent=automation
-      ? "Settings saved. DEMO automation is enabled in the Worker. Ensure the EA is attached to XAUUSDm on your Exness DEMO account and EnableAutomatedExecution=true. Keep this dashboard open."
+      ? "Settings saved. DEMO automation is enabled in the Worker. Ensure the Cloudflare Cron Trigger is configured and the EA is attached to XAUUSDm on your Exness DEMO account with EnableAutomatedExecution=true. The dashboard may be closed."
       : "Settings saved. Automation is disabled; no new automated trades will be requested.";
 
     await loadRiskSettings();
