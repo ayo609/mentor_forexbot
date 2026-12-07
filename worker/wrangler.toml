@@ -6,5 +6,5 @@ workers_dev = true
 
 [[d1_databases]]
 binding = "BOT_DB"
-database_name = "mentor_forexbot"
+database_name = "mentor-forexbot-db"
 database_id = "75129130-5505-4567-9475-487b46ec71c3"
