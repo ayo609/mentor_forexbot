@@ -1,3539 +1,2869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080d18">
+<title>mentor_forexbot | Gold Intelligence Terminal</title>
 
-// ============================================================
-// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// VERSION 1.73 — DASHBOARD ANALYSIS AND SPOT RESPONSE COMPATIBILITY
-// PART 1 OF 3
-// Core configuration, authentication, D1 access, MT5 data,
-// technical indicators and market-data validation.
-//
-// IMPORTANT:
-// - DEMO execution only.
-// - REAL accounts are rejected by the execution pipeline.
-// - Uses real Exness MT5 candles only.
-// - No external spot-price fallback for trading decisions.
-// ============================================================
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
 
-const PROJECT_ID = "forexbot-d5dd6";
-const FIREBASE_ISSUER = `https://securetoken.google.com/${PROJECT_ID}`;
-const FIREBASE_JWKS =
-  "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+<style>
+:root{--bg:#080d18;--panel:#101827;--panel2:#131e30;--border:#233149;--text:#edf2fa;--muted:#8290a6;--gold:#e9b949;--green:#20c58b;--red:#f05d68;--radius:14px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif;min-height:100vh}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{display:flex;min-height:100vh}
+.sidebar{width:245px;background:#0b1220;border-right:1px solid var(--border);padding:23px 15px;position:fixed;inset:0 auto 0 0;z-index:20;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:11px;padding:0 10px 28px}
+.brand-mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#f6d783,#b77b1b);display:grid;place-items:center;color:#17120a;font-weight:900;font-size:20px}
+.brand h2{font-size:16px;letter-spacing:-.5px}
+.brand small{display:block;color:var(--muted);font-size:10px;margin-top:3px;letter-spacing:1.5px}
+.nav-label{font-size:10px;color:#65738a;letter-spacing:1.5px;font-weight:700;padding:16px 11px 9px}
+.nav-btn{border:0;background:transparent;color:#9eabc0;width:100%;text-align:left;padding:12px 13px;border-radius:9px;display:flex;align-items:center;gap:12px;font-size:13px;margin:2px 0;transition:.2s}
+.nav-btn:hover,.nav-btn.active{background:#1a2639;color:var(--gold)}
+.nav-btn.active{box-shadow:inset 3px 0 var(--gold)}
+.nav-icon{width:18px;text-align:center;font-size:16px}
+.sidebar-bottom{margin-top:auto;border-top:1px solid var(--border);padding:16px 9px 0}
+.user-mini{font-size:12px;overflow:hidden}
+.user-mini strong{display:block;overflow:hidden;text-overflow:ellipsis}
+.user-mini span{color:var(--muted);font-size:11px}
+.main{margin-left:245px;width:calc(100% - 245px);padding:25px 30px 50px;max-width:1800px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:25px}
+.topbar h1{font-size:22px;letter-spacing:-.7px}
+.topbar p{font-size:12px;color:var(--muted);margin-top:5px}
+.top-actions{display:flex;align-items:center;gap:10px}
+.status{display:flex;align-items:center;gap:7px;border:1px solid var(--border);padding:9px 12px;border-radius:30px;color:var(--muted);font-size:11px}
+.dot{width:7px;height:7px;background:var(--red);border-radius:50%}
+.dot.online{background:var(--green);box-shadow:0 0 9px var(--green)}
+.btn{border:1px solid var(--border);background:var(--panel2);color:var(--text);padding:10px 14px;border-radius:9px;font-size:12px;font-weight:600}
+.btn:hover{border-color:var(--gold);color:var(--gold)}
+.btn.gold{background:var(--gold);color:#16120a;border-color:var(--gold)}
+.btn.gold:hover{color:#16120a;filter:brightness(1.08)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn:focus-visible,.nav-btn:focus-visible,.tf-btn:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.page{display:none}
+.page.active{display:block}
+.section-title{font-size:14px;font-weight:700;margin:24px 0 13px}
+.grid{display:grid;gap:14px}
+.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:17px;min-width:0}
+.metric-label{color:var(--muted);font-size:11px;margin-bottom:11px}
+.metric-value{font-family:"DM Mono",monospace;font-size:22px;font-weight:500;letter-spacing:-.8px;overflow-wrap:anywhere}
+.metric-sub{font-size:10px;color:var(--muted);margin-top:8px}
+.gold-text{color:var(--gold)}
+.green{color:var(--green)!important}
+.red{color:var(--red)!important}
+.muted{color:var(--muted)}
+.flash-up{animation:fu .8s}
+.flash-down{animation:fd .8s}
+@keyframes fu{from{color:var(--green);text-shadow:0 0 12px var(--green)}}
+@keyframes fd{from{color:var(--red);text-shadow:0 0 12px var(--red)}}
+.chart-layout{grid-template-columns:minmax(0,1.8fr) minmax(260px,.8fr);margin-top:15px}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:15px}
+.card-head h3{font-size:13px}
+.card-head small{font-size:10px;color:var(--muted)}
+.chart-controls{display:flex;gap:5px;flex-wrap:wrap}
+.tf-btn{border:1px solid var(--border);background:transparent;color:var(--muted);padding:6px 9px;border-radius:6px;font-size:10px}
+.tf-btn.active{background:#332b1c;color:var(--gold);border-color:#66512b}
+#chart{height:340px;width:100%}
+.chart-note{font-size:10px;color:var(--muted);margin-top:10px;line-height:1.6}
+.legend{display:flex;gap:14px;font-size:10px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.signal-card{display:flex;flex-direction:column;gap:13px}
+.signal-main{padding:17px;border-radius:11px;background:#182437;text-align:center}
+.signal-main strong{font-size:27px;letter-spacing:1px}
+.signal-main small{display:block;color:var(--muted);font-size:10px;margin-top:5px}
+.signal-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.signal-cell{background:#0b1422;border:1px solid var(--border);border-radius:8px;padding:11px}
+.signal-cell span{font-size:10px;color:var(--muted);display:block;margin-bottom:7px}
+.signal-cell strong{font-family:"DM Mono";font-size:13px;overflow-wrap:anywhere}
+.reason{font-size:11px;color:#b5c0d0;line-height:1.6}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap}
+.btn-row .btn{flex:1}
+.two-col{grid-template-columns:repeat(2,minmax(0,1fr))}
+.three-col{grid-template-columns:repeat(3,minmax(0,1fr))}
+.data-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);font-size:11px}
+.data-row:last-child{border-bottom:0}
+.data-row span:first-child{color:var(--muted)}
+.data-row strong{font-family:"DM Mono";font-weight:500;text-align:right;overflow-wrap:anywhere}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.field label{display:block;color:var(--muted);font-size:11px;margin-bottom:7px}
+.field input,.field select{width:100%;background:#0a1321;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:11px;font-size:12px}
+.field.full{grid-column:1/-1}
+.help{font-size:10px;color:var(--muted);line-height:1.6;margin-top:10px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:600px}
+th,td{text-align:left;padding:13px 10px;border-bottom:1px solid var(--border);font-size:11px;white-space:nowrap}
+th{color:var(--muted);font-weight:600}
+td{font-family:"DM Mono";font-size:10px}
+.empty{text-align:center;padding:30px 10px;color:var(--muted);font-size:12px}
+.ai-output{white-space:pre-wrap;color:#c5d0df;font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+.notice{border:1px solid #5c4825;background:#241e13;color:#e6c77f;padding:12px;border-radius:9px;font-size:11px;line-height:1.6;margin-bottom:15px}
+.error-notice{border-color:#63313a;background:#24151b;color:#ffabb2}
+.success-notice{border-color:#205744;background:#10251f;color:#8de3c2}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:10px;padding:5px 9px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+.chip.on{color:var(--green);border-color:#205744;background:#10251f}
+.mobile-menu{display:none}
+.footer-note{font-size:10px;color:var(--muted);line-height:1.7;margin-top:25px}
+.device-card{background:#0b1422;border:1px solid var(--border);border-radius:9px;padding:13px;margin-top:10px}
+.device-card strong{font-size:12px}
+.device-status{display:inline-block;margin-top:7px;font-size:10px;padding:5px 8px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+.device-status.online{color:var(--green);border-color:#205744;background:#10251f}
+.device-status.offline{color:var(--red);border-color:#63313a;background:#24151b}
+.pair-code{font-family:"DM Mono",monospace;font-size:18px;letter-spacing:2px}
+@media(max-width:1100px){
+.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chart-layout{grid-template-columns:1fr}
+}
+@media(max-width:760px){
+.sidebar{transform:translateX(-100%);transition:.25s;width:250px}
+.sidebar.open{transform:translateX(0)}
+.main{margin:0;width:100%;padding:18px 14px 40px}
+.mobile-menu{display:inline-block}
+.topbar h1{font-size:18px}
+.top-actions .status{display:none}
+.two-col,.three-col{grid-template-columns:1fr}
+#chart{height:290px}
+}
+@media(max-width:420px){
+.metrics{grid-template-columns:1fr 1fr;gap:8px}
+.metric-value{font-size:17px}
+.card{padding:13px}
+.form-grid{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+*{animation:none!important;transition:none!important}
+}
+</style>
+</head>
 
-const SPOT_URL =
-  "https://xaus.com/api/v1/spot?currency=USD&unit=oz&compact=1";
+<body>
+<div class="app">
 
-const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-mark">M</div>
+    <div><h2>mentor_forexbot</h2><small>GOLD INTELLIGENCE</small></div>
+  </div>
 
-const SYMBOL = "XAUUSDm";
-const STRATEGY_VERSION = "MFB-AUTO-1.0";
+  <div class="nav-label">TRADING TERMINAL</div>
+  <button class="nav-btn active" data-page="overview"><span class="nav-icon">▦</span>Overview</button>
+  <button class="nav-btn" data-page="technical"><span class="nav-icon">⌁</span>Technical Analysis</button>
+  <button class="nav-btn" data-page="intelligence"><span class="nav-icon">✧</span>AI Intelligence</button>
+  <button class="nav-btn" data-page="risk"><span class="nav-icon">◈</span>Risk Management</button>
+  <button class="nav-btn" data-page="history"><span class="nav-icon">◷</span>Signal History</button>
 
-const MAX_TELEMETRY_AGE_SECONDS = 120;
-const MAX_QUOTE_AGE_SECONDS = 60;
-const MAX_CANDLE_AGE_SECONDS = 365 * 24 * 60 * 60;
-const MAX_CANDLE_BATCH_SIZE = 200;
-const MAX_ANALYSIS_CANDLES = 3000;
-const MAX_CHART_CANDLES = 50000;
-const MAX_HISTORY_ITEMS = 50;
+  <div class="nav-label">ACCOUNT</div>
+  <button class="nav-btn" data-page="settings"><span class="nav-icon">⚙</span>Settings</button>
 
-const TIMEFRAMES = Object.freeze({
-  "1m": 60,
-  "5m": 300,
-  "15m": 900,
-  "30m": 1800
-});
+  <div class="sidebar-bottom">
+    <div class="user-mini">
+      <strong id="userName">Loading account...</strong>
+      <span id="userEmail">Checking authentication</span>
+    </div>
+    <button class="nav-btn" id="logoutBtn" style="margin-top:12px;color:#f07880">↪ Sign out</button>
+  </div>
+</aside>
 
-const STRATEGY_TIMEFRAMES = ["5m", "15m", "30m"];
+<main class="main">
+<header class="topbar">
+  <div style="display:flex;align-items:center;gap:12px">
+    <button class="btn mobile-menu" id="menuBtn" aria-label="Open menu">☰</button>
+    <div>
+      <h1 id="pageTitle">Gold Market Overview</h1>
+      <p>Gold-only market intelligence terminal · XAUUSDm</p>
+    </div>
+  </div>
 
-const DEFAULT_SETTINGS = Object.freeze({
-  automation_enabled: 0,
-  execution_mode: "DISABLED",
-  risk_percent: 0.25,
-  daily_loss_limit_percent: 1.5,
-  max_open_positions: 1,
-  minimum_risk_reward: 1.5
-});
+  <div class="top-actions">
+    <div class="status">
+      <span class="dot" id="connectionDot"></span>
+      <span id="connectionText">Checking backend</span>
+    </div>
+    <button class="btn" id="refreshBtn">↻ Refresh</button>
+  </div>
+</header>
 
-const MAX_RISK_PERCENT = 0.5;
-const MAX_DAILY_LOSS_PERCENT = 2.0;
-const MAX_SPREAD_POINTS = 100;
-const MAX_OPEN_POSITIONS = 5;
-const COMMAND_EXPIRY_SECONDS = 45;
+<div id="globalMessage"></div>
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Device-Token",
-  "Access-Control-Max-Age": "86400"
+<!-- OVERVIEW -->
+<section class="page active" id="page-overview">
+
+  <div class="grid metrics">
+    <div class="card">
+      <div class="metric-label">EXTERNAL GOLD SPOT REFERENCE · USD/OZ</div>
+      <div class="metric-value gold-text" id="spotPrice">—</div>
+      <div class="metric-sub" id="spotUpdated">External reference only · not the Exness execution quote</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">MARKET DIRECTION</div>
+      <div class="metric-value" id="marketDirection">—</div>
+      <div class="metric-sub" id="marketDirectionSub">Requires analysis</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">RSI · 14</div>
+      <div class="metric-value" id="rsiValue">—</div>
+      <div class="metric-sub" id="rsiStatus">Requires candle data</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ATR · 14</div>
+      <div class="metric-value" id="atrValue">—</div>
+      <div class="metric-sub">Volatility measurement</div>
+    </div>
+  </div>
+
+  <div class="grid chart-layout">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h3>XAU/USD · Candlestick Chart</h3>
+          <small id="chartSubtitle">Market data not loaded</small>
+        </div>
+
+        <div class="chart-controls" id="overviewTimeframes">
+          <button class="tf-btn active" data-tf="15m">M15</button>
+          <button class="tf-btn" data-tf="30m">M30</button>
+          <button class="tf-btn" data-tf="1h">H1</button>
+          <button class="tf-btn" data-tf="4h">H4</button>
+          <button class="tf-btn" data-tf="1d">D1</button>
+        </div>
+      </div>
+
+      <div id="chart"></div>
+
+      <div class="legend">
+        <span><i style="background:#e9b949"></i>EMA 20</span>
+        <span><i style="background:#5c9cff"></i>EMA 50</span>
+        <span>Entry / SL / TP levels are analysis references only</span>
+      </div>
+
+      <div class="chart-note" id="chartSource">
+        Chart source and data quality will appear here.
+      </div>
+    </div>
+
+    <div class="card signal-card">
+      <div class="card-head">
+        <h3>Latest Market Assessment</h3>
+        <small id="signalTime">No analysis yet</small>
+      </div>
+
+      <div class="signal-main">
+        <strong id="signalDirection">WAIT</strong>
+        <small id="signalConfidence">No validated assessment available</small>
+      </div>
+
+      <div class="notice" style="margin:0">
+        REFERENCE ONLY · NO TRADE EXECUTION
+      </div>
+
+      <div class="signal-grid">
+        <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="signalEntry">—</strong></div>
+        <div class="signal-cell"><span>STOP LOSS</span><strong id="signalSL">—</strong></div>
+        <div class="signal-cell"><span>TAKE PROFIT 1</span><strong id="signalTP1">—</strong></div>
+        <div class="signal-cell"><span>TAKE PROFIT 2</span><strong id="signalTP2">—</strong></div>
+      </div>
+
+      <div class="reason" id="signalReason">Run an analysis to receive a market assessment.</div>
+
+      <div class="btn-row">
+        <button class="btn gold" id="runAnalysisBtn">Run Gold Analysis</button>
+        <button class="btn" id="copyPlanBtn" disabled>Copy analysis</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">Market Status</div>
+
+  <div class="grid three-col">
+    <div class="card">
+      <div class="metric-label">CHANGE OVER LOADED CANDLES</div>
+      <div class="metric-value" id="rangeChange">—</div>
+      <div class="metric-sub" id="rangeChangeSub">Range high / low appear here</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">TRADING SESSIONS · UTC</div>
+      <div class="chips" id="sessionChips"></div>
+      <div class="metric-sub" id="marketOpenText">—</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">MARKET DATA FRESHNESS</div>
+      <div class="metric-value" id="freshValue">—</div>
+      <div class="metric-sub" id="freshSub">Waiting for candle data</div>
+    </div>
+  </div>
+
+  <div class="section-title">Exness MT5 Broker Connection</div>
+
+  <div class="grid metrics">
+    <div class="card">
+      <div class="metric-label">BROKER CONNECTION</div>
+      <div class="metric-value" id="brokerConnectionValue">Checking</div>
+      <div class="metric-sub" id="brokerConnectionSub">Reading Worker health</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT MODE</div>
+      <div class="metric-value" id="brokerModeValue">—</div>
+      <div class="metric-sub" id="brokerModeSub">Exness account mode</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT BALANCE</div>
+      <div class="metric-value" id="brokerBalanceValue">—</div>
+      <div class="metric-sub">Reported by MT5 terminal · USD</div>
+    </div>
+
+    <div class="card">
+      <div class="metric-label">ACCOUNT EQUITY</div>
+      <div class="metric-value" id="brokerEquityValue">—</div>
+      <div class="metric-sub">Reported by MT5 terminal · USD</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="grid two-col">
+      <div>
+        <div class="data-row"><span>Broker symbol</span><strong id="brokerSymbolValue">XAUUSDm</strong></div>
+        <div class="data-row"><span>Bid</span><strong id="brokerBidValue">—</strong></div>
+        <div class="data-row"><span>Ask</span><strong id="brokerAskValue">—</strong></div>
+      </div>
+      <div>
+        <div class="data-row"><span>Quote freshness</span><strong id="brokerQuoteFresh">—</strong></div>
+        <div class="data-row"><span>Last heartbeat</span><strong id="brokerHeartbeat">—</strong></div>
+        <div class="data-row"><span>Device</span><strong id="brokerDeviceName">—</strong></div>
+      </div>
+    </div>
+    <p class="help" id="brokerHealthNote">
+      Broker details will appear when the MT5 terminal reports telemetry.
+    </p>
+  </div>
+
+  <div class="section-title">Market Indicators</div>
+
+  <div class="grid three-col">
+    <div class="card"><div class="metric-label">EMA 20</div><div class="metric-value" id="ema20">—</div></div>
+    <div class="card"><div class="metric-label">EMA 50</div><div class="metric-value" id="ema50">—</div></div>
+    <div class="card"><div class="metric-label">RISK / REWARD</div><div class="metric-value" id="riskReward">—</div></div>
+  </div>
+
+</section>
+
+<!-- TECHNICAL -->
+<section class="page" id="page-technical">
+
+  <div class="notice">
+    Technical analysis uses Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor.
+    M15 is the source timeframe; M30, H1, H4 and D1 are aggregated from those broker candles.
+    M5 is not available from an M15-only feed. External XAUS spot is displayed separately for reference and is not used as the broker candle source.
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Technical Analysis</h3>
+      <button class="btn gold" id="runMultiBtn">Analyze Selected Timeframe</button>
+    </div>
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="analysisTF">Analysis timeframe</label>
+        <select id="analysisTF">
+          <option value="15m" selected>M15 · 15 Minutes</option>
+          <option value="30m">M30 · 30 Minutes</option>
+          <option value="1h">H1 · 1 Hour</option>
+          <option value="4h">H4 · 4 Hours</option>
+          <option value="1d">D1 · Daily</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="candleRange">Historical candle range</label>
+        <select id="candleRange">
+          <option value="1d">1 Day</option>
+          <option value="2d" selected>2 Days</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><h3>Indicator Readings</h3><small>Latest calculation</small></div>
+      <div>
+        <div class="data-row"><span>EMA 20</span><strong id="techEMA20">—</strong></div>
+        <div class="data-row"><span>EMA 50</span><strong id="techEMA50">—</strong></div>
+        <div class="data-row"><span>RSI 14</span><strong id="techRSI">—</strong></div>
+        <div class="data-row"><span>ATR 14</span><strong id="techATR">—</strong></div>
+        <div class="data-row"><span>Support</span><strong id="techSupport">—</strong></div>
+        <div class="data-row"><span>Resistance</span><strong id="techResistance">—</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Technical Assessment</h3></div>
+      <div>
+        <div class="data-row"><span>Trend</span><strong id="techTrend">—</strong></div>
+        <div class="data-row"><span>Momentum</span><strong id="techMomentum">—</strong></div>
+        <div class="data-row"><span>Volatility</span><strong id="techVolatility">—</strong></div>
+        <div class="data-row"><span>Signal</span><strong id="techSignal">—</strong></div>
+        <div class="data-row"><span>Trade permission</span><strong class="red">NO_TRADE</strong></div>
+      </div>
+      <p class="help" id="technicalExplanation">Run an analysis to populate the technical assessment.</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:12px">Data Integrity</h3>
+    <div class="data-row"><span>Completed candles</span><strong id="integrityCompleted">—</strong></div>
+    <div class="data-row"><span>Total candles</span><strong id="integrityTotal">—</strong></div>
+    <div class="data-row"><span>Effective coverage</span><strong id="integrityCoverage">—</strong></div>
+    <div class="data-row"><span>Latest sample age</span><strong id="integritySampleAge">—</strong></div>
+    <div class="data-row"><span>Price alignment</span><strong id="integrityAlignment">—</strong></div>
+    <div class="data-row"><span>Data quality score</span><strong id="integrityScore">—</strong></div>
+  </div>
+
+</section>
+
+<!-- AI -->
+<section class="page" id="page-intelligence">
+
+  <div class="notice">
+    AI is an interpretation layer. It receives the selected timeframe and range and performs its own backend analysis.
+    It does not authorize trades or execute orders.
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Gold AI Intelligence</h3>
+      <button class="btn gold" id="runAIBtn">Generate AI Assessment</button>
+    </div>
+
+    <p class="help" style="margin:0 0 15px">
+      The Worker obtains market data, calculates technical analysis and sends the assessment to Gemini.
+    </p>
+
+    <div id="aiOutput" class="ai-output">No AI assessment has been generated yet.</div>
+  </div>
+
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card">
+      <h3 style="font-size:13px;margin-bottom:13px">AI Assessment Details</h3>
+      <div>
+        <div class="data-row"><span>AI model</span><strong id="aiModel">Not assessed</strong></div>
+        <div class="data-row"><span>Fallback used</span><strong id="aiFallback">Not assessed</strong></div>
+        <div class="data-row"><span>Market direction</span><strong id="aiDirection">Not assessed</strong></div>
+        <div class="data-row"><span>Trade permission</span><strong class="red">NO_TRADE</strong></div>
+        <div class="data-row"><span>History saved</span><strong id="aiHistorySaved">Not assessed</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="font-size:13px;margin-bottom:13px">AI Safety Rules</h3>
+      <p class="reason">• No invented market prices or candle values.</p>
+      <p class="reason">• No guaranteed win-rate claims.</p>
+      <p class="reason">• AI confidence is not a measured probability of profit.</p>
+      <p class="reason">• Human review is required before any trading decision.</p>
+      <p class="reason">• The Worker does not authorize trade execution.</p>
+    </div>
+  </div>
+
+</section>
+
+<!-- RISK -->
+<section class="page" id="page-risk">
+
+  <div class="notice">
+    Position sizing is an estimate only. Accurate XAUUSDm monetary risk requires verified Exness contract specifications, tick size, tick value, account currency and conversion rates. Do not rely on an assumed contract size.
+  </div>
+
+  <div class="grid two-col">
+    <div class="card">
+      <div class="card-head"><h3>Position Risk Calculator</h3></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="accountBalance">Account balance (USD)</label>
+          <input type="number" id="accountBalance" min="0" step="0.01" placeholder="Enter balance">
+        </div>
+
+        <div class="field">
+          <label for="riskPercent">Risk per trade (%)</label>
+          <input type="number" id="riskPercent" min="0.01" max="0.5" step="0.01" value="0.25">
+        </div>
+
+        <div class="field">
+          <label for="riskEntry">Entry price</label>
+          <input type="number" id="riskEntry" step="0.01" placeholder="Entry price">
+        </div>
+
+        <div class="field">
+          <label for="riskStop">Stop-loss price</label>
+          <input type="number" id="riskStop" step="0.01" placeholder="Stop-loss price">
+        </div>
+
+        <div class="field full">
+          <label for="contractSize">Contract size (units per lot)</label>
+          <input type="number" id="contractSize" min="0.01" step="0.01" placeholder="Enter verified Exness contract size">
+        </div>
+
+        <div class="field">
+          <label for="minLot">Minimum lot</label>
+          <input type="number" id="minLot" min="0" step="0.001" value="0.01">
+        </div>
+
+        <div class="field">
+          <label for="maxLot">Maximum lot</label>
+          <input type="number" id="maxLot" min="0" step="0.01" value="100">
+        </div>
+
+        <div class="field full">
+          <label for="lotStep">Lot step</label>
+          <input type="number" id="lotStep" min="0.001" step="0.001" value="0.01">
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:15px">
+        <button class="btn gold" id="calculateRiskBtn">Calculate Estimated Risk</button>
+        <button class="btn" id="useSignalBtn">Use latest analysis</button>
+      </div>
+
+      <p class="help">
+        The calculator does not retrieve contract specifications automatically.
+        Verify every input with Exness before using the estimate.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Risk Calculation</h3></div>
+
+      <div>
+        <div class="data-row"><span>Risk amount</span><strong id="riskAmount">—</strong></div>
+        <div class="data-row"><span>Stop distance</span><strong id="riskDistance">—</strong></div>
+        <div class="data-row"><span>Estimated position size</span><strong id="riskLots">—</strong></div>
+        <div class="data-row"><span>Valid lot</span><strong id="riskValidLot">—</strong></div>
+        <div class="data-row"><span>Estimated risk at valid lot</span><strong id="riskActual">—</strong></div>
+        <div class="data-row"><span>Targets at 1R / 2R / 3R</span><strong id="riskTargets">—</strong></div>
+        <div class="data-row"><span>Daily loss threshold</span><strong id="dailyLimit">—</strong></div>
+      </div>
+
+      <div id="riskResult" class="help">
+        Enter your account and trade details to calculate risk.
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <h3>Backend Risk Configuration</h3>
+      <button class="btn" id="reloadRiskSettingsBtn">Reload</button>
+    </div>
+
+    <div>
+      <div class="data-row"><span>Risk per trade</span><strong id="serverRiskPercent">—</strong></div>
+      <div class="data-row"><span>Daily loss limit</span><strong id="serverDailyLimit">—</strong></div>
+      <div class="data-row"><span>Maximum open positions</span><strong id="serverMaxPositions">—</strong></div>
+      <div class="data-row"><span>Minimum risk/reward</span><strong id="serverMinRR">—</strong></div>
+      <div class="data-row"><span>Automation</span><strong id="serverAutomationStatus" class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Execution mode</span><strong id="serverExecutionMode" class="red">DISABLED</strong></div>
+      <div class="data-row"><span>Execution policy</span><strong class="green">DEMO ONLY</strong></div>
+    </div>
+
+    <div class="form-grid" style="margin-top:15px">
+      <div class="field">
+        <label for="serverRiskInput">Risk per trade (%) · Maximum 0.5</label>
+        <input type="number" id="serverRiskInput" min="0.01" max="0.5" step="0.01" value="0.25">
+      </div>
+
+      <div class="field">
+        <label for="serverDailyInput">Daily loss limit (%) · Maximum 2</label>
+        <input type="number" id="serverDailyInput" min="0.01" max="2" step="0.01" value="1.5">
+      </div>
+
+      <div class="field">
+        <label for="serverRRInput">Minimum risk/reward · Minimum 1.5</label>
+        <input type="number" id="serverRRInput" min="1.5" max="10" step="0.1" value="1.5">
+      </div>
+
+      <div class="field">
+        <label for="serverMaxPositionsInput">Maximum open positions · 1 to 5</label>
+        <select id="serverMaxPositionsInput">
+          <option value="1">1 position</option>
+          <option value="2">2 positions</option>
+          <option value="3">3 positions</option>
+          <option value="4">4 positions</option>
+          <option value="5">5 positions</option>
+        </select>
+      </div>
+      <div class="field" style="grid-column:1/-1">
+        <label for="serverAutomationInput">DEMO automated trading</label>
+        <select id="serverAutomationInput">
+          <option value="0">Disabled — no new automated trades</option>
+          <option value="1">Enabled — DEMO account only</option>
+        </select>
+      </div>
+    </div>
+
+    <button class="btn gold" id="saveRiskSettingsBtn" style="margin-top:14px">Save Risk Configuration</button>
+
+    <p class="help">
+      Automation is restricted by the Worker and EA to a verified Exness DEMO account. The EA must also have EnableAutomatedExecution=true. The dashboard must remain open for its automation cycle scheduler to run. Live-account execution is not supported.
+    </p>
+    <div id="riskSettingsMessage" class="help"></div>
+  </div>
+
+</section>
+
+<!-- HISTORY -->
+<section class="page" id="page-history">
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Saved Analysis History</h3>
+      <div class="btn-row">
+        <button class="btn" id="exportCsvBtn">Export CSV</button>
+        <button class="btn" id="reloadHistoryBtn">↻ Reload</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>DATE</th>
+            <th>TIMEFRAME</th>
+            <th>SIGNAL</th>
+            <th>ENTRY</th>
+            <th>STOP LOSS</th>
+            <th>TP1</th>
+            <th>CONFIDENCE</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr><td colspan="7" class="empty">Loading analysis history...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="help">
+    History is retrieved from your existing Cloudflare D1 database through the Worker.
+    These records are analysis snapshots, not verified trading results or a historical win rate.
+  </p>
+
+</section>
+
+<!-- SETTINGS -->
+<section class="page" id="page-settings">
+
+  <div class="grid two-col">
+    <div class="card">
+      <div class="card-head"><h3>Backend Connection</h3></div>
+
+      <div class="field">
+        <label for="apiBase">Cloudflare Worker base URL</label>
+        <input id="apiBase" type="url">
+      </div>
+
+      <button class="btn gold" id="saveApiBtn" style="margin-top:12px">Save Backend URL</button>
+      <button class="btn" id="testApiBtn" style="margin:12px 0 0 7px">Test Connection</button>
+
+      <p class="help">
+        Your deployed Worker URL is already configured. Do not paste private API keys or secrets here.
+      </p>
+
+      <div id="apiTestResult" class="help"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Account Information</h3></div>
+
+      <div>
+        <div class="data-row"><span>Full name</span><strong id="settingsName">—</strong></div>
+        <div class="data-row"><span>Email</span><strong id="settingsEmail">—</strong></div>
+        <div class="data-row"><span>Account status</span><strong id="accountStatus">Checking</strong></div>
+        <div class="data-row"><span>Trading instrument</span><strong>XAUUSDm</strong></div>
+        <div class="data-row"><span>Account currency</span><strong>USD</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-head">
+      <h3>MT5 Device Connection</h3>
+      <span class="chip" id="mt5Status">Checking</span>
+    </div>
+
+    <div class="notice">
+      Your existing Exness MT5 device is checked through the Worker health endpoint.
+      Do not generate another pairing code unless you are intentionally connecting a new device.
+      Pairing does not enable automated trading.
+    </div>
+
+    <div class="data-row"><span>Broker</span><strong>Exness</strong></div>
+    <div class="data-row"><span>Instrument</span><strong>XAUUSDm</strong></div>
+    <div class="data-row"><span>Connection status</span><strong id="settingsBrokerStatus">—</strong></div>
+    <div class="data-row"><span>Account mode</span><strong id="settingsBrokerMode">—</strong></div>
+    <div class="data-row"><span>Last heartbeat age</span><strong id="settingsHeartbeatAge">—</strong></div>
+
+    <div class="btn-row" style="margin-top:15px">
+      <button class="btn" id="refreshDevicesBtn">Refresh MT5 Status</button>
+      <button class="btn" id="generatePairBtn">Pair a New Device</button>
+    </div>
+
+    <div id="pairCodeArea" style="display:none;margin-top:15px">
+      <div class="field">
+        <label for="pairingCodeDisplay">One-time MT5 pairing code</label>
+        <input id="pairingCodeDisplay" class="pair-code" readonly>
+      </div>
+
+      <p class="help" id="pairExpiry"></p>
+      <button class="btn" id="copyPairCodeBtn" style="margin-top:10px">Copy Pairing Code</button>
+    </div>
+
+    <div class="section-title">Registered MT5 Devices</div>
+    <div id="mt5Devices"><p class="help">No device information loaded yet.</p></div>
+
+    <p class="help">
+      Pairing codes expire after approximately 10 minutes. Never share your device token or backend secrets.
+    </p>
+
+    <div id="mt5Message" class="help"></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:10px">Auto-refresh</h3>
+
+    <div class="field">
+      <label for="autoRefresh">Refresh market data automatically</label>
+      <select id="autoRefresh">
+        <option value="0">Off</option>
+        <option value="30">Every 30 seconds</option>
+        <option value="60" selected>Every 60 seconds</option>
+        <option value="120">Every 2 minutes</option>
+        <option value="300">Every 5 minutes</option>
+      </select>
+    </div>
+
+    <p class="help">
+      Refresh pauses while this tab is hidden. Shorter intervals use more Worker and data-provider requests.
+    </p>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:13px;margin-bottom:10px">System Configuration</h3>
+    <p class="reason">Frontend: Firebase Authentication</p>
+    <p class="reason">Backend: Cloudflare Workers</p>
+    <p class="reason">Database: Existing Cloudflare D1 database</p>
+    <p class="reason">Market focus: Gold only</p>
+    <p class="reason">External market reference: XAUS</p>
+    <p class="reason">Broker: Exness MT5 · XAUUSDm</p>
+    <p class="reason">AI provider: Gemini</p>
+    <p class="reason">Execution: Disabled</p>
+  </div>
+
+</section>
+
+<div class="footer-note">
+  mentor_forexbot is a gold market-analysis and DEMO-automation system.
+  It does not guarantee profitable results and does not support live-account execution.
+  External XAUS reference prices may differ from Exness XAUUSDm quotes.
+  Always verify prices, spread, contract specifications and risk independently.
+</div>
+
+</main>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+/* FIREBASE CONFIGURATION */
+const firebaseConfig = {
+  apiKey: "AIzaSyCazbhHyUvByy3DNgAMQzcQeFWjpV5atEo",
+  authDomain: "forexbot-d5dd6.firebaseapp.com",
+  projectId: "forexbot-d5dd6",
+  storageBucket: "forexbot-d5dd6.firebasestorage.app",
+  messagingSenderId: "659911329216",
+  appId: "1:659911329216:web:e3cfc14e4762d8de357425"
 };
 
-// ------------------------------------------------------------
-// RESPONSE AND GENERAL UTILITIES
-// ------------------------------------------------------------
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
 
-function json(data, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      ...CORS_HEADERS,
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      ...extraHeaders
+const $ = id => document.getElementById(id);
+
+const DEFAULT_API_BASE =
+  "https://mentor-forexbot.ayindeolamilekan0031.workers.dev";
+
+const store = {
+  get(k,d=""){
+    try{return localStorage.getItem(k)??d}
+    catch{return d}
+  },
+  set(k,v){
+    try{localStorage.setItem(k,v)}
+    catch{}
+  }
+};
+
+let currentUser = null;
+let currentProfile = null;
+
+let apiBase = store.get("mentor_api_base",DEFAULT_API_BASE);
+
+let currentTF = "15m";
+let chart = null;
+let candleSeries = null;
+let ema20Series = null;
+let ema50Series = null;
+
+let latestAnalysis = null;
+let latestCandles = [];
+let latestCandlePayload = null;
+let latestSpot = null;
+let latestHealth = null;
+let latestBrokerDetails = null;
+let latestRiskSettings = null;
+
+let refreshTimer = null;
+let automationTimer = null;
+let automationCycleBusy = false;
+let lastPrice = null;
+let lastAnalysisAt = null;
+let priceLines = [];
+let historyRows = [];
+
+const TF_MIN = {
+  "15m":15,
+  "30m":30,
+  "1h":60,
+  "4h":240,
+  "1d":1440
+};
+
+$("apiBase").value = apiBase;
+$("autoRefresh").value = store.get("mentor_auto_refresh","60");
+
+/* NAVIGATION */
+const pageTitles = {
+  overview:"Gold Market Overview",
+  technical:"Technical Analysis",
+  intelligence:"AI Intelligence",
+  risk:"Risk Management",
+  history:"Signal History",
+  settings:"System Settings"
+};
+
+document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
+  button.addEventListener("click",()=>{
+    const page = button.dataset.page;
+
+    document.querySelectorAll(".nav-btn[data-page]")
+      .forEach(b=>b.classList.toggle("active",b===button));
+
+    document.querySelectorAll(".page")
+      .forEach(p=>p.classList.remove("active"));
+
+    $("page-"+page).classList.add("active");
+    $("pageTitle").textContent = pageTitles[page];
+
+    $("sidebar").classList.remove("open");
+
+    if(page==="history")loadHistory();
+    if(page==="settings"&&currentUser)loadMT5Devices();
+    if(page==="risk"&&currentUser)loadRiskSettings();
+
+    if(page==="overview"&&chart){
+      chart.applyOptions({width:$("chart").clientWidth});
+    }
+  });
+});
+
+$("menuBtn").addEventListener("click",()=>{
+  $("sidebar").classList.toggle("open");
+});
+
+/* GENERAL HELPERS */
+function escapeHTML(value){
+  return String(value??"").replace(/[&<>"']/g,c=>({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  }[c]));
+}
+
+function message(text,type="notice"){
+  $("globalMessage").innerHTML =
+    `<div class="${type} notice">${escapeHTML(text)}</div>`;
+}
+
+function clearMessage(){
+  $("globalMessage").innerHTML="";
+}
+
+function setText(id,value){
+  const el=$(id);
+  if(el)el.textContent=value??"—";
+}
+
+function num(value){
+  const n=Number(value);
+  return value!==null&&value!==undefined&&value!==""&&Number.isFinite(n)
+    ?n
+    :null;
+}
+
+function fmt(value,decimals=2){
+  const n=num(value);
+
+  return n!==null
+    ?n.toLocaleString("en-US",{
+        minimumFractionDigits:decimals,
+        maximumFractionDigits:decimals
+      })
+    :"—";
+}
+
+function ageText(seconds){
+  const s=num(seconds);
+
+  if(s===null||s<0)return "Unknown";
+  if(s<60)return `${Math.round(s)} seconds`;
+  if(s<3600)return `${Math.floor(s/60)} minutes`;
+  return `${(s/3600).toFixed(1)} hours`;
+}
+
+function apiURL(path){
+  if(!apiBase){
+    throw new Error("Backend URL is not configured.");
+  }
+
+  return apiBase.replace(/\/+$/,"")+path;
+}
+
+function setConnection(online,label){
+  $("connectionDot").classList.toggle("online",Boolean(online));
+  setText("connectionText",label);
+}
+
+/* WORKER API */
+async function getJSON(path,options={}){
+  const response = await fetch(apiURL(path),{
+    ...options,
+    headers:{
+      "Accept":"application/json",
+      ...(options.headers||{})
+    }
+  });
+
+  const data = await response.json().catch(()=>({}));
+
+  if(!response.ok){
+    throw new Error(
+      data.error||
+      data.message||
+      `Request failed: HTTP ${response.status}`
+    );
+  }
+
+  if(data.error){
+    throw new Error(data.error);
+  }
+
+  return data;
+}
+
+async function authenticatedRequest(path,options={}){
+  if(!currentUser){
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  const token = await currentUser.getIdToken();
+
+  return getJSON(path,{
+    ...options,
+    headers:{
+      ...(options.headers||{}),
+      Authorization:`Bearer ${token}`
     }
   });
 }
 
-function errorResponse(message, status = 400, details = undefined) {
-  return json({
-    success: false,
-    error: message,
-    ...(details !== undefined ? { details } : {})
-  }, status);
-}
-
-function number(value, fallback = null) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function round(value, digits = 2) {
-  const n = number(value);
-  if (n === null) return null;
-  const factor = 10 ** digits;
-  return Math.round(n * factor) / factor;
-}
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function randomHex(bytes = 32) {
-  const array = new Uint8Array(bytes);
-  crypto.getRandomValues(array);
-  return [...array].map(x => x.toString(16).padStart(2, "0")).join("");
-}
-
-function unixNow() {
-  return Math.floor(Date.now() / 1000);
-}
-
-function isoNow() {
-  return new Date().toISOString();
-}
-
-function toUnixSeconds(value) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 1000000000000
-      ? Math.floor(value / 1000)
-      : Math.floor(value);
+/* AUTHENTICATION AND PROFILE */
+onAuthStateChanged(auth,async user=>{
+  if(!user){
+    location.replace("login.html");
+    return;
   }
 
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    if (Number.isFinite(parsed)) {
-      return Math.floor(parsed / 1000);
+  currentUser=user;
+
+  try{
+    const profileSnapshot = await getDoc(doc(db,"users",user.uid));
+
+    if(!profileSnapshot.exists()){
+      await signOut(auth);
+      location.replace("login.html");
+      return;
     }
 
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) {
-      return numeric > 1000000000000
-        ? Math.floor(numeric / 1000)
-        : Math.floor(numeric);
+    currentProfile=profileSnapshot.data();
+
+    if(
+      currentProfile.accountStatus&&
+      currentProfile.accountStatus!=="active"
+    ){
+      await signOut(auth);
+      alert("Your account is not active. Contact the administrator.");
+      location.replace("login.html");
+      return;
     }
+
+    const name =
+      currentProfile.fullName||
+      user.displayName||
+      "Trader";
+
+    setText("userName",name);
+    setText("userEmail",user.email);
+    setText("settingsName",name);
+    setText("settingsEmail",user.email);
+    setText("accountStatus",currentProfile.accountStatus||"active");
+
+    await initializeChart();
+    await refreshAll();
+    await loadHistory();
+    await loadRiskSettings();
+    await loadMT5Devices();
+
+    scheduleRefresh();
+
+  }catch(error){
+    console.error(error);
+    message(
+      "Unable to initialize your dashboard: "+error.message,
+      "error-notice"
+    );
   }
+});
 
-  return null;
+$("logoutBtn").addEventListener("click",async()=>{
+  if(refreshTimer)clearInterval(refreshTimer);
+  if(automationTimer)clearInterval(automationTimer);
+
+  await signOut(auth);
+  location.replace("login.html");
+});
+
+/* AUTO REFRESH */
+function scheduleRefresh(){
+  if(refreshTimer)clearInterval(refreshTimer);
+
+  refreshTimer=null;
+
+  const seconds=Number($("autoRefresh").value);
+
+  if(!seconds)return;
+
+  refreshTimer=setInterval(()=>{
+    if(!document.hidden){
+      refreshMarket().catch(error=>console.error(error));
+    }
+  },seconds*1000);
 }
 
-function calculateAgeSeconds(value) {
-  const timestamp = toUnixSeconds(value);
-  if (timestamp === null) return Infinity;
-  return Math.max(0, unixNow() - timestamp);
-}
+$("autoRefresh").addEventListener("change",()=>{
+  store.set("mentor_auto_refresh",$("autoRefresh").value);
+  scheduleRefresh();
+});
 
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
+/* CHART INDICATORS */
+function emaSeries(candles,period){
+  if(candles.length<period)return [];
 
-function modelList(env) {
-  const configured = String(env.GEMINI_MODEL || "").trim();
-  return [...new Set([
-    configured || DEFAULT_GEMINI_MODEL,
-    DEFAULT_GEMINI_MODEL,
-    GEMINI_FALLBACK_MODEL
-  ])];
-}
+  const k=2/(period+1);
 
-async function fetchJSON(url, options = {}, timeoutMs = 12000) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let previous =
+    candles.slice(0,period)
+      .reduce((sum,candle)=>sum+candle.close,0)/period;
 
-  try {
-    const response = await fetch(url, {
-      ...options,
-      signal: controller.signal
+  const output=[{
+    time:candles[period-1].time,
+    value:previous
+  }];
+
+  for(let i=period;i<candles.length;i++){
+    previous =
+      candles[i].close*k+
+      previous*(1-k);
+
+    output.push({
+      time:candles[i].time,
+      value:previous
     });
+  }
 
-    const text = await response.text();
-    let data = null;
+  return output;
+}
 
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      throw new Error("The remote service returned invalid JSON.");
+/* CHART INITIALIZATION */
+async function initializeChart(){
+  if(!window.LightweightCharts){
+    throw new Error("Chart library failed to load.");
+  }
+
+  const container=$("chart");
+
+  chart=LightweightCharts.createChart(container,{
+    width:container.clientWidth,
+    height:340,
+    layout:{
+      background:{color:"#101827"},
+      textColor:"#8290a6"
+    },
+    grid:{
+      vertLines:{color:"#1c293b"},
+      horzLines:{color:"#1c293b"}
+    },
+    rightPriceScale:{borderColor:"#26354a"},
+    timeScale:{
+      borderColor:"#26354a",
+      timeVisible:true,
+      secondsVisible:false
+    },
+    crosshair:{
+      mode:LightweightCharts.CrosshairMode.Normal
     }
+  });
 
-    if (!response.ok) {
-      throw new Error(
-        data?.error?.message ||
-        data?.error ||
-        `Remote request failed (${response.status}).`
+  candleSeries=chart.addCandlestickSeries({
+    upColor:"#20c58b",
+    downColor:"#f05d68",
+    borderUpColor:"#20c58b",
+    borderDownColor:"#f05d68",
+    wickUpColor:"#20c58b",
+    wickDownColor:"#f05d68"
+  });
+
+  ema20Series=chart.addLineSeries({
+    color:"#e9b949",
+    lineWidth:1,
+    priceLineVisible:false,
+    lastValueVisible:false
+  });
+
+  ema50Series=chart.addLineSeries({
+    color:"#5c9cff",
+    lineWidth:1,
+    priceLineVisible:false,
+    lastValueVisible:false
+  });
+
+  if(window.ResizeObserver){
+    new ResizeObserver(()=>{
+      if(chart){
+        chart.applyOptions({
+          width:container.clientWidth
+        });
+      }
+    }).observe(container);
+  }
+}
+
+/* CANDLE NORMALIZATION */
+function normalizeCandles(payload){
+  const source=Array.isArray(payload)
+    ?payload
+    :payload?.candles||[];
+
+  return source.map(candle=>{
+    const rawTime =
+      candle.time??
+      candle.timestamp??
+      candle.candle_time??
+      candle.candleTime;
+
+    const seconds =
+      typeof rawTime==="number"
+        ?(rawTime>1e12?Math.floor(rawTime/1000):rawTime)
+        :Math.floor(new Date(rawTime).getTime()/1000);
+
+    return {
+      time:seconds,
+      open:Number(candle.open),
+      high:Number(candle.high),
+      low:Number(candle.low),
+      close:Number(candle.close)
+    };
+
+  }).filter(candle=>
+    Number.isFinite(candle.time)&&
+    [candle.open,candle.high,candle.low,candle.close]
+      .every(Number.isFinite)
+  )
+  .sort((a,b)=>a.time-b.time)
+  .filter((candle,index,array)=>
+    index===0||candle.time!==array[index-1].time
+  );
+}
+
+/* CANDLE REQUEST */
+async function loadCandles(tf=currentTF){
+  const range=$("candleRange").value||"2d";
+
+  // Clear the previous chart first so failed requests cannot leave old candles looking current.
+  latestCandles=[];
+  latestCandlePayload=null;
+  if(candleSeries)candleSeries.setData([]);
+  if(ema20Series)ema20Series.setData([]);
+  if(ema50Series)ema50Series.setData([]);
+
+  // Candle history is private user data and requires the Firebase ID token.
+  const data=await authenticatedRequest(
+    `/api/candles?interval=${encodeURIComponent(tf)}&range=${encodeURIComponent(range)}`
+  );
+
+  if(data.success===false){
+    throw new Error(data.error||"Candle request failed.");
+  }
+
+  const candles=normalizeCandles(data);
+
+  if(candles.length<2){
+    throw new Error("The market provider returned insufficient valid candle data.");
+  }
+
+  latestCandles=candles;
+  latestCandlePayload=data;
+
+  candleSeries.setData(candles);
+  ema20Series.setData(emaSeries(candles,20));
+  ema50Series.setData(emaSeries(candles,50));
+
+  chart.timeScale().fitContent();
+
+  setText(
+    "chartSubtitle",
+    `${tf.toUpperCase()} · ${candles.length} aggregated candles`
+  );
+
+  const source=data.source||data.provider||"MT5 Exness XAUUSDm";
+  const construction=data.candleConstruction||data.construction||"Broker M15 candles and higher-timeframe aggregation";
+  const count=data.count??candles.length;
+  const coverage=num(data.effectiveCoverageHours);
+  const volumeNote=data.volumeAvailable===true||data.tickVolumeAvailable===true
+    ?"MT5 tick volume supplied"
+    :"Tick-volume display not supplied by this chart";
+
+  setText(
+    "chartSource",
+    `Source: ${source} · ${construction} · ${count} candles · ${coverage!==null?coverage.toFixed(1)+" hours covered":"coverage reported by Worker"} · ${volumeNote}`
+  );
+
+  updateMarketStatus();
+  updateDataIntegrity(data);
+
+  return candles;
+}
+
+/* CHART LEVELS */
+function drawLevels(analysis){
+  priceLines.forEach(line=>{
+    candleSeries.removePriceLine(line);
+  });
+
+  priceLines=[];
+
+  if(
+    analysis.tradePermission==="NO_TRADE"||
+    analysis.signal==="WAIT"
+  ){
+    return;
+  }
+
+  const levels=[
+    ["Entry reference",analysis.entry,"#e9b949"],
+    ["SL reference",analysis.stopLoss,"#f05d68"],
+    ["TP1 reference",analysis.takeProfit1,"#20c58b"],
+    ["TP2 reference",analysis.takeProfit2,"#20c58b"]
+  ];
+
+  levels.forEach(([title,value,color])=>{
+    const price=num(value);
+
+    if(price!==null){
+      priceLines.push(
+        candleSeries.createPriceLine({
+          price,
+          color,
+          lineWidth:1,
+          lineStyle:2,
+          axisLabelVisible:true,
+          title
+        })
       );
     }
-
-    return data;
-  } finally {
-    clearTimeout(timeout);
-  }
+  });
 }
 
-async function readJsonBody(request) {
-  try {
-    const body = await request.json();
-    return body && typeof body === "object" ? body : null;
-  } catch {
-    return null;
-  }
+/* MARKET SESSIONS */
+function sessionsNow(now=new Date()){
+  const hour=now.getUTCHours()+now.getUTCMinutes()/60;
+
+  return [
+    ["Sydney",hour>=22||hour<7],
+    ["Tokyo",hour<9],
+    ["London",hour>=7&&hour<16],
+    ["New York",hour>=12&&hour<21]
+  ];
 }
 
-function safeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
+function marketLikelyOpen(now=new Date()){
+  const day=now.getUTCDay();
+  const hour=now.getUTCHours();
 
-  const encoder = new TextEncoder();
-  const aa = encoder.encode(a);
-  const bb = encoder.encode(b);
+  if(day===6)return false;
+  if(day===5&&hour>=22)return false;
+  if(day===0&&hour<22)return false;
 
-  if (aa.length !== bb.length) return false;
-
-  let result = 0;
-  for (let i = 0; i < aa.length; i++) {
-    result |= aa[i] ^ bb[i];
-  }
-  return result === 0;
+  return true;
 }
 
-async function sha256Hex(value) {
-  const data = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  return [...new Uint8Array(digest)]
-    .map(x => x.toString(16).padStart(2, "0"))
+function updateMarketStatus(){
+  const now=new Date();
+
+  $("sessionChips").innerHTML=sessionsNow(now)
+    .map(([name,active])=>
+      `<span class="chip ${active?"on":""}">${name}</span>`
+    )
     .join("");
+
+  const marketOpen=marketLikelyOpen(now);
+
+  setText(
+    "marketOpenText",
+    marketOpen
+      ?"Gold market is likely open · Approximate UTC schedule"
+      :"Weekend closure likely in effect · Approximate UTC schedule"
+  );
+
+  if(!latestCandles.length)return;
+
+  const first=latestCandles[0];
+  const last=latestCandles[latestCandles.length-1];
+
+  const change=last.close-first.open;
+  const percent=first.open!==0?change/first.open*100:0;
+
+  const highs=latestCandles.map(candle=>candle.high);
+  const lows=latestCandles.map(candle=>candle.low);
+
+  const high=Math.max(...highs);
+  const low=Math.min(...lows);
+
+  $("rangeChange").className=
+    "metric-value "+(change>=0?"green":"red");
+
+  setText(
+    "rangeChange",
+    `${change>=0?"+":""}${fmt(change)} (${change>=0?"+":""}${fmt(percent)}%)`
+  );
+
+  setText(
+    "rangeChangeSub",
+    `High ${fmt(high)} · Low ${fmt(low)}`
+  );
+
+  const ageMinutes=(now.getTime()/1000-last.time)/60;
+  const limitMinutes=TF_MIN[currentTF]*3+5;
+
+  const stale=marketOpen&&
+    currentTF!=="1d"&&
+    ageMinutes>limitMinutes;
+
+  $("freshValue").className=
+    "metric-value "+(stale?"red":marketOpen?"green":"");
+
+  setText(
+    "freshValue",
+    !marketOpen?"Market closed":stale?"Potentially stale":"Recent candle"
+  );
+
+  setText(
+    "freshSub",
+    `Last candle ${ageText(ageMinutes*60)} ago`+
+    (stale?" · Check feed freshness":"")
+  );
 }
 
-// ------------------------------------------------------------
-// D1 DATABASE
-// ------------------------------------------------------------
+setInterval(()=>{
+  updateMarketStatus();
+  updateSignalAge();
+},15000);
 
-function requireDatabase(env) {
-  if (!env.BOT_DB) {
-    throw new Error("D1 database binding BOT_DB is missing.");
+updateMarketStatus();
+
+/* EXTERNAL SPOT PRICE */
+async function loadSpot(){
+  const data=await getJSON("/api/spot");
+
+  const nested=data.data||data.result||{};
+  const price=num(data.price ?? nested.price ?? nested.spot ?? nested.spot_price ?? nested.gold_price ?? nested.value);
+
+  if(price===null){
+    throw new Error(data.error||"XAUS spot endpoint did not return a valid USD/oz price.");
   }
-  return env.BOT_DB;
-}
 
-async function getDeviceById(db, deviceId, userUid = null) {
-  if (!deviceId) return null;
+  latestSpot=data;
 
-  let query = `
-    SELECT *
-    FROM bot_devices
-    WHERE id = ?
-  `;
+  const priceElement=$("spotPrice");
 
-  const params = [deviceId];
+  setText("spotPrice",fmt(price,2));
 
-  if (userUid) {
-    query += " AND user_uid = ?";
-    params.push(userUid);
+  if(lastPrice!==null&&price!==lastPrice){
+    priceElement.classList.remove("flash-up","flash-down");
+    void priceElement.offsetWidth;
+
+    priceElement.classList.add(
+      price>lastPrice?"flash-up":"flash-down"
+    );
   }
 
-  return db.prepare(query).bind(...params).first();
+  lastPrice=price;
+
+  const timestamp=data.timestamp||data.updatedAt;
+
+  const stale=Boolean(data.stale);
+
+  setText(
+    "spotUpdated",
+    `${data.source||"External provider"} reference · ${timestamp?new Date(timestamp).toLocaleString():"Timestamp unavailable"} · ${stale?"STALE":"Provider response"} · Not Exness broker quote`
+  );
+
+  return data;
 }
 
-async function getLatestDevice(db, userUid) {
-  return db.prepare(`
-    SELECT *
-    FROM bot_devices
-    WHERE user_uid = ?
-    ORDER BY COALESCE(last_seen, created_at) DESC
-    LIMIT 1
-  `).bind(userUid).first();
+/* WORKER HEALTH: PUBLIC SERVICE STATUS ONLY */
+async function loadHealth(){
+  const health=await getJSON("/api/health");
+
+  if(health.success===false){
+    throw new Error(health.error||"Worker health check failed.");
+  }
+
+  latestHealth=health;
+  const backendOnline=health.status==="online"||health.status==="healthy";
+
+  setConnection(
+    backendOnline,
+    backendOnline?"Backend online":"Backend unavailable"
+  );
+
+  return health;
 }
 
-async function getBotSettings(db, userUid) {
-  const existing = await db.prepare(`
-    SELECT *
-    FROM bot_settings
-    WHERE user_uid = ?
-  `).bind(userUid).first();
+/* AUTHENTICATED MT5 DIAGNOSTICS */
+async function loadDiagnostics(){
+  const result=await authenticatedRequest("/api/diagnostics");
 
-  if (existing) return existing;
+  if(result.success===false){
+    throw new Error(result.error||"MT5 diagnostics request failed.");
+  }
 
-  return {
-    user_uid: userUid,
-    ...DEFAULT_SETTINGS
+  // Worker v1.72 returns diagnostics as { success, checks: { broker, ... } }.
+  // Normalize that contract into the dashboard's display model.
+  const checks=result.checks||result.diagnostics?.checks||{};
+  const sourceBroker=
+    checks.broker||
+    result.brokerDetails||
+    result.diagnostics?.brokerDetails||
+    result.diagnostics||
+    result.device||
+    result.broker||
+    null;
+
+  const paired=checks.devicePaired===true;
+  const broker=sourceBroker?{
+    ...sourceBroker,
+    brokerConnection:sourceBroker.connected===true||sourceBroker.brokerConnection===true,
+    accountBalance:sourceBroker.balance??sourceBroker.accountBalance,
+    accountEquity:sourceBroker.equity??sourceBroker.accountEquity,
+    lastSeenAgeSeconds:sourceBroker.heartbeatAgeSeconds??sourceBroker.lastSeenAgeSeconds,
+    lastSeen:sourceBroker.lastSeen||
+      (sourceBroker.heartbeatAgeSeconds!==null&&sourceBroker.heartbeatAgeSeconds!==undefined
+        ?ageText(sourceBroker.heartbeatAgeSeconds)+" ago"
+        :"Not received"),
+    deviceName:sourceBroker.deviceName||(paired?"MT5 device":"No paired device"),
+    accountTradeMode:sourceBroker.accountTradeMode||"UNKNOWN"
+  }:{
+    brokerConnection:false,
+    heartbeatFresh:false,
+    telemetryReceived:false,
+    quoteFresh:false,
+    accountTradeMode:"UNKNOWN",
+    deviceName:"No paired device",
+    reason:checks.devicePaired===false?"No MT5 device is paired to this signed-in account.":"Worker returned no broker telemetry."
   };
+
+  latestBrokerDetails=broker;
+  updateBrokerUI({brokerDetails:broker,brokerSymbol:broker.symbol||result.brokerSymbol});
+  return result;
 }
 
-function normalizeTimeframe(value) {
-  const timeframe = String(value || "").toLowerCase().trim();
-  return Object.hasOwn(TIMEFRAMES, timeframe) ? timeframe : null;
+function updateBrokerUnavailable(reason="Authenticated MT5 diagnostics are unavailable."){
+  latestBrokerDetails=null;
+  setText("brokerConnectionValue","UNKNOWN");
+  $("brokerConnectionValue").className="metric-value";
+  setText("brokerConnectionSub",reason);
+  setText("brokerModeValue","Unknown");
+  setText("brokerModeSub","Account mode not confirmed");
+  setText("brokerBalanceValue","—");
+  setText("brokerEquityValue","—");
+  setText("brokerSymbolValue","XAUUSDm");
+  setText("brokerBidValue","—");
+  setText("brokerAskValue","—");
+  setText("brokerQuoteFresh","Not confirmed");
+  setText("brokerHeartbeat","Not received");
+  setText("brokerDeviceName","No diagnostic data");
+  setText("brokerHealthNote",reason);
+  setText("settingsBrokerStatus","UNKNOWN");
+  setText("settingsBrokerMode","Unknown");
+  setText("settingsHeartbeatAge","Unknown");
+  setMT5Status("MT5 status unknown",false);
 }
 
-function intervalSeconds(timeframe) {
-  const normalized = normalizeTimeframe(timeframe);
-  return normalized ? TIMEFRAMES[normalized] : null;
+/* BROKER HEALTH DISPLAY: DATA COMES FROM /api/diagnostics */
+function updateBrokerUI(payload){
+  const broker=payload.brokerDetails||{};
+
+  const connected=broker.brokerConnection===true;
+  const quoteFresh=broker.quoteFresh===true;
+  const heartbeatFresh=broker.heartbeatFresh===true;
+  const mode=broker.accountTradeMode||"Unknown";
+
+  setText("brokerConnectionValue",connected?"CONNECTED":"DISCONNECTED");
+  $("brokerConnectionValue").className="metric-value "+(connected?"green":"red");
+  setText("brokerConnectionSub",connected?"Authenticated MT5 telemetry received":"No confirmed live broker connection");
+  setText("brokerModeValue",mode);
+  setText("brokerModeSub",mode==="DEMO"?"Exness demo account":mode==="REAL"?"Exness real account":"Account mode not confirmed");
+  setText("brokerBalanceValue",broker.accountBalance!==undefined?"$"+fmt(broker.accountBalance):"—");
+  setText("brokerEquityValue",broker.accountEquity!==undefined?"$"+fmt(broker.accountEquity):"—");
+  setText("brokerSymbolValue",broker.symbol||payload.brokerSymbol||"XAUUSDm");
+  setText("brokerBidValue",broker.bid!==undefined?fmt(broker.bid,3):"—");
+  setText("brokerAskValue",broker.ask!==undefined?fmt(broker.ask,3):"—");
+  setText("brokerQuoteFresh",quoteFresh?`Fresh · ${ageText(broker.quoteAgeSeconds)} old`:"Not fresh");
+  setText("brokerHeartbeat",broker.lastSeen||"Not received");
+  setText("brokerDeviceName",broker.deviceName||"No device");
+
+  const notes=[];
+  notes.push(connected?"Broker telemetry is connected.":(broker.reason||"Broker connection is not currently confirmed."));
+  notes.push(quoteFresh?"Broker quote is fresh.":"Broker quote is not confirmed fresh.");
+  notes.push(heartbeatFresh?"MT5 heartbeat is fresh.":"MT5 heartbeat is not confirmed fresh.");
+  setText("brokerHealthNote",notes.join(" "));
+  setText("settingsBrokerStatus",connected?"CONNECTED":"DISCONNECTED");
+  setText("settingsBrokerMode",mode);
+  setText("settingsHeartbeatAge",ageText(broker.lastSeenAgeSeconds));
+
+  const mt5Connected=connected&&heartbeatFresh&&quoteFresh;
+  setMT5Status(mt5Connected?"MT5 connected":connected?"Telemetry connected":"Not connected",mt5Connected);
 }
 
-function normalizeRange(value) {
-  const allowed = new Set([
-    "1d", "2d", "3d", "5d", "7d", "14d",
-    "30d", "60d", "90d", "180d", "365d"
+/* MARKET REFRESH */
+async function refreshMarket(){
+  const healthResult=await loadHealth();
+
+  const results=await Promise.allSettled([
+    loadDiagnostics(),
+    loadSpot(),
+    loadCandles(currentTF)
   ]);
 
-  const range = String(value || "2d").toLowerCase().trim();
-  return allowed.has(range) ? range : "2d";
+  const diagnosticsResult=results[0];
+  const spotResult=results[1];
+  const candleResult=results[2];
+
+  if(diagnosticsResult.status==="rejected"){
+    updateBrokerUnavailable("MT5 diagnostics failed: "+diagnosticsResult.reason.message);
+  }
+
+  if(spotResult.status==="rejected"){
+    setText("spotUpdated","External reference unavailable: "+spotResult.reason.message);
+  }
+
+  if(candleResult.status==="rejected"){
+    latestCandles=[];
+    latestCandlePayload=null;
+    if(candleSeries)candleSeries.setData([]);
+    if(ema20Series)ema20Series.setData([]);
+    if(ema50Series)ema50Series.setData([]);
+    setText("chartSource","Authenticated MT5 candle request failed: "+candleResult.reason.message);
+    throw new Error("Broker candle data could not be loaded. Analysis was not refreshed to avoid using old candles. "+candleResult.reason.message);
+  }
+
+  return healthResult;
 }
 
-function secondsForRange(range) {
-  const days = Number(String(normalizeRange(range)).replace("d", ""));
-  return days * 86400;
-}
+async function refreshAll(){
+  clearMessage();
 
-function chartLimitFor(timeframe, range) {
-  const interval = intervalSeconds(timeframe);
-  if (!interval) return 500;
+  try{
+    await refreshMarket();
 
-  return Math.min(
-    MAX_CHART_CANDLES,
-    Math.ceil(secondsForRange(range) / interval)
-  );
-}
-
-// ------------------------------------------------------------
-// FIREBASE AUTHENTICATION
-// ------------------------------------------------------------
-
-let firebaseKeyCache = null;
-let firebaseKeyCacheTime = 0;
-
-async function getFirebasePublicKeys() {
-  const now = Date.now();
-
-  if (firebaseKeyCache && now - firebaseKeyCacheTime < 3600000) {
-    return firebaseKeyCache;
-  }
-
-  const response = await fetch(FIREBASE_JWKS, {
-    headers: { "Accept": "application/json" }
-  });
-
-  if (!response.ok) {
-    throw new Error("Unable to retrieve Firebase public keys.");
-  }
-
-  const data = await response.json();
-
-  if (!Array.isArray(data.keys)) {
-    throw new Error("Firebase public-key response is invalid.");
-  }
-
-  firebaseKeyCache = data.keys;
-  firebaseKeyCacheTime = now;
-
-  return firebaseKeyCache;
-}
-
-function base64UrlToBytes(value) {
-  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
-  const binary = atob(padded);
-  return Uint8Array.from(binary, char => char.charCodeAt(0));
-}
-
-function decodeJwtPart(value) {
-  const bytes = base64UrlToBytes(value);
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-async function verifyFirebaseToken(token) {
-  const parts = String(token || "").split(".");
-  if (parts.length !== 3) {
-    throw new Error("Invalid Firebase authentication token.");
-  }
-
-  const header = decodeJwtPart(parts[0]);
-  const payload = decodeJwtPart(parts[1]);
-
-  if (header.alg !== "RS256" || !header.kid) {
-    throw new Error("Unsupported Firebase token signature.");
-  }
-
-  const keys = await getFirebasePublicKeys();
-  const jwk = keys.find(key => key.kid === header.kid);
-
-  if (!jwk) {
-    throw new Error("Firebase signing key was not found.");
-  }
-
-  const publicKey = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    {
-      name: "RSASSA-PKCS1-v1_5",
-      hash: "SHA-256"
-    },
-    false,
-    ["verify"]
-  );
-
-  const signedData = new TextEncoder().encode(
-    `${parts[0]}.${parts[1]}`
-  );
-
-  const signature = base64UrlToBytes(parts[2]);
-
-  const valid = await crypto.subtle.verify(
-    "RSASSA-PKCS1-v1_5",
-    publicKey,
-    signature,
-    signedData
-  );
-
-  if (!valid) {
-    throw new Error("Firebase token signature is invalid.");
-  }
-
-  const now = unixNow();
-
-  if (payload.iss !== FIREBASE_ISSUER) {
-    throw new Error("Firebase token issuer is invalid.");
-  }
-
-  if (payload.aud !== PROJECT_ID) {
-    throw new Error("Firebase token audience is invalid.");
-  }
-
-  if (!payload.sub || typeof payload.sub !== "string") {
-    throw new Error("Firebase user ID is missing.");
-  }
-
-  if (number(payload.exp, 0) <= now) {
-    throw new Error("Firebase session has expired.");
-  }
-
-  if (number(payload.iat, 0) > now + 60) {
-    throw new Error("Firebase token issue time is invalid.");
-  }
-
-  if (number(payload.auth_time, 0) > now + 60) {
-    throw new Error("Firebase authentication time is invalid.");
-  }
-
-  return {
-    uid: payload.sub,
-    email: payload.email || null,
-    claims: payload
-  };
-}
-
-async function getAuthenticatedUser(request) {
-  const authorization = request.headers.get("Authorization") || "";
-  const match = authorization.match(/^Bearer\s+(.+)$/i);
-
-  if (!match) {
-    throw new Error("Firebase authentication is required.");
-  }
-
-  return verifyFirebaseToken(match[1].trim());
-}
-
-// ------------------------------------------------------------
-// MT5 DEVICE AUTHENTICATION
-// ------------------------------------------------------------
-
-function getDeviceToken(request) {
-  const authorization = request.headers.get("Authorization") || "";
-  const match = authorization.match(/^Bearer\s+(.+)$/i);
-
-  if (match) return match[1].trim();
-
-  return String(request.headers.get("X-Device-Token") || "").trim();
-}
-
-async function getAuthenticatedDevice(request, env) {
-  const token = getDeviceToken(request);
-
-  if (!token || !/^[a-f0-9]{64}$/i.test(token)) {
-    throw new Error("A valid paired MT5 device token is required.");
-  }
-
-  if (!env.EA_SHARED_SECRET) {
-    throw new Error("EA_SHARED_SECRET is not configured.");
-  }
-
-  const db = requireDatabase(env);
-  const tokenHash = await sha256Hex(
-    `${env.EA_SHARED_SECRET}:${token}`
-  );
-
-  const device = await db.prepare(`
-    SELECT *
-    FROM bot_devices
-    WHERE token_hash = ?
-    LIMIT 1
-  `).bind(tokenHash).first();
-
-  if (!device) {
-    throw new Error("MT5 device authentication failed.");
-  }
-
-  return device;
-}
-
-// ------------------------------------------------------------
-// BROKER CONNECTION STATUS
-// Heartbeat + telemetry determine connection.
-// Quote freshness is evaluated separately.
-// This keeps the device connected during weekends.
-// ------------------------------------------------------------
-
-function parseStatusJson(device) {
-  try {
-    return device?.last_status_json
-      ? JSON.parse(device.last_status_json)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function getBrokerConnectionStatus(device) {
-  if (!device) {
-    return {
-      connected: false,
-      heartbeatFresh: false,
-      telemetryReceived: false,
-      quoteFresh: false,
-      reason: "No paired MT5 device."
-    };
-  }
-
-  const heartbeatAge = calculateAgeSeconds(device.last_seen);
-  const status = parseStatusJson(device);
-
-  const heartbeatFresh =
-    heartbeatAge <= MAX_TELEMETRY_AGE_SECONDS;
-
-  const telemetryReceived =
-    number(device.account_equity) !== null &&
-    number(device.account_balance) !== null;
-
-  const quoteAge = calculateAgeSeconds(device.quote_time);
-  const quoteFresh = quoteAge <= MAX_QUOTE_AGE_SECONDS;
-
-  return {
-    connected: heartbeatFresh && telemetryReceived,
-    heartbeatFresh,
-    telemetryReceived,
-    quoteFresh,
-    heartbeatAgeSeconds: Number.isFinite(heartbeatAge)
-      ? heartbeatAge
-      : null,
-    quoteAgeSeconds: Number.isFinite(quoteAge)
-      ? quoteAge
-      : null,
-    broker: device.broker || "Exness",
-    symbol: device.symbol || SYMBOL,
-    accountTradeMode: device.account_trade_mode || "UNKNOWN",
-    accountCurrency: device.account_currency || null,
-    balance: number(device.account_balance),
-    equity: number(device.account_equity),
-    bid: number(device.quote_bid),
-    ask: number(device.quote_ask),
-    quoteTime: device.quote_time || null,
-    symbolTradeAllowed:
-      number(device.symbol_trade_allowed, 0) === 1,
-    reason: !heartbeatFresh
-      ? "MT5 heartbeat is stale."
-      : !telemetryReceived
-        ? "Broker account telemetry is missing."
-        : !quoteFresh
-          ? "Device connected; broker quote is stale."
-          : "Connected."
-  };
-}
-
-// ------------------------------------------------------------
-// MT5 CANDLE DATA
-// Only actual broker candles are used for strategy decisions.
-// ------------------------------------------------------------
-
-async function getLatestBrokerCandles(
-  db,
-  device,
-  timeframe,
-  limit = 500
-) {
-  const normalized = normalizeTimeframe(timeframe);
-  if (!normalized) return [];
-
-  const safeLimit = clamp(
-    Math.floor(number(limit, 500)),
-    1,
-    MAX_ANALYSIS_CANDLES
-  );
-
-  const result = await db.prepare(`
-    SELECT
-      candle_time,
-      open,
-      high,
-      low,
-      close,
-      tick_volume,
-      spread,
-      real_volume,
-      received_at
-    FROM market_candles
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND symbol = ?
-      AND timeframe = ?
-    ORDER BY candle_time DESC
-    LIMIT ?
-  `).bind(
-    device.user_uid,
-    device.id,
-    SYMBOL,
-    normalized,
-    safeLimit
-  ).all();
-
-  return (result.results || [])
-    .map(candle => ({
-      time: number(candle.candle_time),
-      open: number(candle.open),
-      high: number(candle.high),
-      low: number(candle.low),
-      close: number(candle.close),
-      volume: number(candle.tick_volume, 0),
-      spread: number(candle.spread, 0),
-      realVolume: number(candle.real_volume, 0),
-      receivedAt: candle.received_at
-    }))
-    .filter(candle =>
-      candle.time !== null &&
-      candle.open !== null &&
-      candle.high !== null &&
-      candle.low !== null &&
-      candle.close !== null &&
-      candle.high >= candle.low &&
-      candle.high >= Math.max(candle.open, candle.close) &&
-      candle.low <= Math.min(candle.open, candle.close)
-    )
-    .reverse();
-}
-
-function validateClosedCandles(candles, timeframe) {
-  const interval = intervalSeconds(timeframe);
-  if (!interval || !Array.isArray(candles)) {
-    return {
-      valid: false,
-      reason: "Invalid timeframe or candle data."
-    };
-  }
-
-  if (candles.length < 60) {
-    return {
-      valid: false,
-      reason: `Insufficient ${timeframe} candles. At least 60 are required.`
-    };
-  }
-
-  const now = unixNow();
-  const latest = candles[candles.length - 1];
-
-  if (!latest || now - latest.time < interval) {
-    return {
-      valid: false,
-      reason: `The latest ${timeframe} candle may still be forming.`
-    };
-  }
-
-  if (now - latest.time > interval * 3) {
-    return {
-      valid: false,
-      reason: `The latest ${timeframe} candle is stale.`
-    };
-  }
-
-  for (let i = 1; i < candles.length; i++) {
-    const previous = candles[i - 1];
-    const current = candles[i];
-
-    if (current.time <= previous.time) {
-      return {
-        valid: false,
-        reason: "Candle timestamps are not strictly increasing."
-      };
+    if(latestCandles.length){
+      await runAnalysis(false);
     }
 
-    if (current.time % interval !== 0) {
-      return {
-        valid: false,
-        reason: "Candle timestamp alignment is invalid."
-      };
-    }
+  }catch(error){
+    console.error(error);
+    message(error.message,"error-notice");
   }
-
-  return {
-    valid: true,
-    count: candles.length,
-    latestTime: latest.time
-  };
 }
 
-// ------------------------------------------------------------
-// TECHNICAL INDICATORS
-// ------------------------------------------------------------
+/* DATA INTEGRITY */
+function updateDataIntegrity(data){
+  const coverage=num(data.effectiveCoverageHours);
+  const latestAge=num(data.latestSampleAgeSeconds);
 
-function ema(values, period) {
-  if (!Array.isArray(values) || values.length < period) {
-    return null;
-  }
-
-  const multiplier = 2 / (period + 1);
-
-  let current = values
-    .slice(0, period)
-    .reduce((sum, value) => sum + value, 0) / period;
-
-  for (let i = period; i < values.length; i++) {
-    current =
-      (values[i] - current) * multiplier + current;
-  }
-
-  return current;
-}
-
-function rsi(values, period = 14) {
-  if (!Array.isArray(values) || values.length <= period) {
-    return null;
-  }
-
-  let gains = 0;
-  let losses = 0;
-
-  for (let i = 1; i <= period; i++) {
-    const change = values[i] - values[i - 1];
-    if (change > 0) gains += change;
-    else losses += Math.abs(change);
-  }
-
-  let averageGain = gains / period;
-  let averageLoss = losses / period;
-
-  for (let i = period + 1; i < values.length; i++) {
-    const change = values[i] - values[i - 1];
-    const gain = Math.max(change, 0);
-    const loss = Math.max(-change, 0);
-
-    averageGain =
-      (averageGain * (period - 1) + gain) / period;
-
-    averageLoss =
-      (averageLoss * (period - 1) + loss) / period;
-  }
-
-  if (averageLoss === 0) return 100;
-
-  const rs = averageGain / averageLoss;
-  return 100 - (100 / (1 + rs));
-}
-
-function atr(candles, period = 14) {
-  if (!Array.isArray(candles) || candles.length <= period) {
-    return null;
-  }
-
-  const trueRanges = [];
-
-  for (let i = 1; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
-
-    trueRanges.push(Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close)
-    ));
-  }
-
-  if (trueRanges.length < period) return null;
-
-  let currentAtr = trueRanges
-    .slice(0, period)
-    .reduce((sum, value) => sum + value, 0) / period;
-
-  for (let i = period; i < trueRanges.length; i++) {
-    currentAtr =
-      (currentAtr * (period - 1) + trueRanges[i]) / period;
-  }
-
-  return currentAtr;
-}
-
-function calculateSupportResistance(candles, lookback = 30) {
-  const sample = candles.slice(-lookback);
-
-  if (sample.length < 10) {
-    return { support: null, resistance: null };
-  }
-
-  return {
-    support: Math.min(...sample.map(c => c.low)),
-    resistance: Math.max(...sample.map(c => c.high))
-  };
-}
-
-function calculateCandleStructure(candles) {
-  if (candles.length < 3) {
-    return {
-      direction: "UNKNOWN",
-      bullishEngulfing: false,
-      bearishEngulfing: false
-    };
-  }
-
-  const previous = candles[candles.length - 2];
-  const current = candles[candles.length - 1];
-
-  const previousBullish = previous.close > previous.open;
-  const previousBearish = previous.close < previous.open;
-  const currentBullish = current.close > current.open;
-  const currentBearish = current.close < current.open;
-
-  const bullishEngulfing =
-    previousBearish &&
-    currentBullish &&
-    current.open <= previous.close &&
-    current.close >= previous.open;
-
-  const bearishEngulfing =
-    previousBullish &&
-    currentBearish &&
-    current.open >= previous.close &&
-    current.close <= previous.open;
-
-  return {
-    direction: currentBullish
-      ? "BULLISH"
-      : currentBearish
-        ? "BEARISH"
-        : "NEUTRAL",
-    bullishEngulfing,
-    bearishEngulfing
-  };
-}
-
-function calculateTimeframeIndicators(candles, timeframe) {
-  const validation = validateClosedCandles(candles, timeframe);
-
-  if (!validation.valid) {
-    return {
-      valid: false,
-      timeframe,
-      reason: validation.reason
-    };
-  }
-
-  const closes = candles.map(c => c.close);
-  const ema20 = ema(closes, 20);
-  const ema50 = ema(closes, 50);
-  const rsi14 = rsi(closes, 14);
-  const atr14 = atr(candles, 14);
-  const sr = calculateSupportResistance(candles);
-  const structure = calculateCandleStructure(candles);
-
-  const latest = candles[candles.length - 1];
-
-  if ([ema20, ema50, rsi14, atr14].some(v =>
-    v === null || !Number.isFinite(v)
-  )) {
-    return {
-      valid: false,
-      timeframe,
-      reason: "Unable to calculate all required indicators."
-    };
-  }
-
-  let trend = "SIDEWAYS";
-
-  if (ema20 > ema50 && latest.close > ema20) {
-    trend = "BULLISH";
-  } else if (ema20 < ema50 && latest.close < ema20) {
-    trend = "BEARISH";
-  }
-
-  return {
-    valid: true,
-    timeframe,
-    candleCount: candles.length,
-    latestCandleTime: latest.time,
-    price: latest.close,
-    ema20,
-    ema50,
-    rsi14,
-    atr14,
-    support: sr.support,
-    resistance: sr.resistance,
-    trend,
-    structure,
-    latestSpread: latest.spread
-  };
-}
-
-// ============================================================
-// END OF PART 1
-// CONTINUE DIRECTLY WITH PART 2.
-// Do not add another export or fetch handler between parts.
-// ============================================================
-
-// ============================================================
-// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// PART 2 OF 3
-// Strategy, Gemini confirmation, risk management,
-// daily risk tracking and trade-command queue.
-// Append directly after Part 1.
-// ============================================================
-
-// ------------------------------------------------------------
-// MULTI-TIMEFRAME STRATEGY
-// ------------------------------------------------------------
-
-async function getBrokerMarketData(db, device, timeframe, limit = 500) {
-  const candles = await getLatestBrokerCandles(
-    db,
-    device,
-    timeframe,
-    limit
+  setText(
+    "integrityTotal",
+    data.count??latestCandles.length
   );
 
-  const indicators = calculateTimeframeIndicators(
-    candles,
-    timeframe
+  setText(
+    "integrityCoverage",
+    coverage!==null?`${coverage.toFixed(2)} hours`:"—"
   );
 
-  return { candles, indicators };
-}
-
-function buildTechnicalCandidate(data) {
-  const m5 = data["5m"]?.indicators;
-  const m15 = data["15m"]?.indicators;
-  const m30 = data["30m"]?.indicators;
-
-  if (![m5, m15, m30].every(item => item?.valid)) {
-    return {
-      signal: "WAIT",
-      reason: "One or more required timeframes are invalid."
-    };
-  }
-
-  const bullishAlignment =
-    m5.trend === "BULLISH" &&
-    m15.trend === "BULLISH" &&
-    m30.trend === "BULLISH";
-
-  const bearishAlignment =
-    m5.trend === "BEARISH" &&
-    m15.trend === "BEARISH" &&
-    m30.trend === "BEARISH";
-
-  if (!bullishAlignment && !bearishAlignment) {
-    return {
-      signal: "WAIT",
-      reason: "M5, M15 and M30 trends are not aligned."
-    };
-  }
-
-  const direction = bullishAlignment ? "BUY" : "SELL";
-
-  if (direction === "BUY") {
-    if (m15.rsi14 < 50 || m15.rsi14 > 68) {
-      return {
-        signal: "WAIT",
-        reason: "M15 RSI is outside the permitted BUY range."
-      };
-    }
-
-    if (m5.rsi14 < 45 || m5.rsi14 > 72) {
-      return {
-        signal: "WAIT",
-        reason: "M5 RSI does not confirm bullish momentum."
-      };
-    }
-
-    if (
-      m5.structure.direction !== "BULLISH" &&
-      !m5.structure.bullishEngulfing
-    ) {
-      return {
-        signal: "WAIT",
-        reason: "M5 candle structure does not confirm BUY."
-      };
-    }
-  }
-
-  if (direction === "SELL") {
-    if (m15.rsi14 < 32 || m15.rsi14 > 50) {
-      return {
-        signal: "WAIT",
-        reason: "M15 RSI is outside the permitted SELL range."
-      };
-    }
-
-    if (m5.rsi14 < 28 || m5.rsi14 > 55) {
-      return {
-        signal: "WAIT",
-        reason: "M5 RSI does not confirm bearish momentum."
-      };
-    }
-
-    if (
-      m5.structure.direction !== "BEARISH" &&
-      !m5.structure.bearishEngulfing
-    ) {
-      return {
-        signal: "WAIT",
-        reason: "M5 candle structure does not confirm SELL."
-      };
-    }
-  }
-
-  const price = m5.price;
-  const atrValue = m15.atr14;
-
-  if (!Number.isFinite(price) || !Number.isFinite(atrValue) || atrValue <= 0) {
-    return {
-      signal: "WAIT",
-      reason: "Invalid market price or ATR."
-    };
-  }
-
-  const stopDistance = atrValue * 1.5;
-
-  const entryReference = price;
-  const stopLoss = direction === "BUY"
-    ? entryReference - stopDistance
-    : entryReference + stopDistance;
-
-  const minimumRR = 2.0;
-  const takeProfit = direction === "BUY"
-    ? entryReference + stopDistance * minimumRR
-    : entryReference - stopDistance * minimumRR;
-
-  const support = m15.support;
-  const resistance = m15.resistance;
-
-  // Avoid buying directly into nearby resistance or selling
-  // directly into nearby support.
-  const proximity = atrValue * 0.25;
-
-  if (
-    direction === "BUY" &&
-    resistance !== null &&
-    resistance > entryReference &&
-    resistance - entryReference < proximity
-  ) {
-    return {
-      signal: "WAIT",
-      reason: "Price is too close to M15 resistance."
-    };
-  }
-
-  if (
-    direction === "SELL" &&
-    support !== null &&
-    support < entryReference &&
-    entryReference - support < proximity
-  ) {
-    return {
-      signal: "WAIT",
-      reason: "Price is too close to M15 support."
-    };
-  }
-
-  return {
-    signal: direction,
-    reason: "M5, M15 and M30 trend and momentum conditions aligned.",
-    entryReference,
-    stopLoss,
-    takeProfit,
-    stopDistance,
-    riskReward: minimumRR,
-    atr: atrValue,
-    strategyVersion: STRATEGY_VERSION,
-    timeframeSummary: {
-      "5m": {
-        trend: m5.trend,
-        rsi: round(m5.rsi14, 2),
-        structure: m5.structure.direction
-      },
-      "15m": {
-        trend: m15.trend,
-        rsi: round(m15.rsi14, 2)
-      },
-      "30m": {
-        trend: m30.trend,
-        rsi: round(m30.rsi14, 2)
-      }
-    }
-  };
-}
-
-// ------------------------------------------------------------
-// GEMINI CONFIRMATION
-// Gemini can only CONFIRM or REJECT a technical candidate.
-// It cannot change entry, SL, TP or lot size.
-// ------------------------------------------------------------
-
-function extractGeminiText(response) {
-  const parts = response?.candidates?.[0]?.content?.parts || [];
-  return parts.map(part => part.text || "").join("\n").trim();
-}
-
-function parseGeminiDecision(raw) {
-  if (!raw) {
-    throw new Error("Gemini returned an empty response.");
-  }
-
-  const cleaned = raw
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-
-  let parsed;
-
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-
-    if (start < 0 || end <= start) {
-      throw new Error("Gemini response was not valid JSON.");
-    }
-
-    parsed = JSON.parse(cleaned.slice(start, end + 1));
-  }
-
-  const decision = String(parsed.decision || "").toUpperCase();
-
-  if (!["CONFIRM", "REJECT"].includes(decision)) {
-    throw new Error("Gemini returned an invalid decision.");
-  }
-
-  const reason = String(parsed.reason || "").slice(0, 500);
-
-  return { decision, reason };
-}
-
-async function callGemini(env, prompt) {
-  if (!env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not configured.");
-  }
-
-  let lastError = null;
-
-  for (const model of modelList(env)) {
-    try {
-      const url =
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
-
-      const response = await fetchJSON(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{
-            role: "user",
-            parts: [{ text: prompt }]
-          }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-            maxOutputTokens: 300
-          }
-        })
-      }, 20000);
-
-      const text = extractGeminiText(response);
-
-      if (!text) {
-        throw new Error("Gemini returned no text.");
-      }
-
-      return {
-        model,
-        raw: text,
-        decision: parseGeminiDecision(text)
-      };
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError || new Error("All Gemini models failed.");
-}
-
-async function confirmWithGemini(env, candidate, marketData) {
-  if (!["BUY", "SELL"].includes(candidate.signal)) {
-    return {
-      approved: false,
-      reason: "No valid technical candidate."
-    };
-  }
-
-  const summary = {
-    symbol: SYMBOL,
-    candidate: candidate.signal,
-    strategyVersion: candidate.strategyVersion,
-    entryReference: round(candidate.entryReference, 3),
-    stopLoss: round(candidate.stopLoss, 3),
-    takeProfit: round(candidate.takeProfit, 3),
-    riskReward: candidate.riskReward,
-    timeframes: candidate.timeframeSummary,
-    latestPrices: {
-      "5m": round(marketData["5m"].indicators.price, 3),
-      "15m": round(marketData["15m"].indicators.price, 3),
-      "30m": round(marketData["30m"].indicators.price, 3)
-    }
-  };
-
-  const prompt = `
-You are the confirmation layer of an automated XAUUSDm trading system.
-
-Your task is ONLY to confirm or reject the supplied technical candidate.
-
-You must:
-- Check whether the supplied multi-timeframe evidence is directionally coherent.
-- Reject contradictory, weak or unclear evidence.
-- Never create a new trade.
-- Never change the direction.
-- Never calculate or change entry, stop-loss, take-profit or lot size.
-- Never override risk controls.
-- Never claim certainty or guaranteed profit.
-
-Return JSON only:
-{
-  "decision": "CONFIRM" or "REJECT",
-  "reason": "brief explanation"
-}
-
-Technical candidate:
-${JSON.stringify(summary)}
-`;
-
-  const result = await callGemini(env, prompt);
-
-  return {
-    approved: result.decision.decision === "CONFIRM",
-    decision: result.decision.decision,
-    reason: result.decision.reason,
-    model: result.model
-  };
-}
-
-// ------------------------------------------------------------
-// BROKER TELEMETRY VALIDATION
-// ------------------------------------------------------------
-
-function validateDemoAccount(device) {
-  const mode = String(device.account_trade_mode || "")
-    .trim()
-    .toUpperCase();
-
-  return mode === "DEMO";
-}
-
-function getBrokerMetrics(device) {
-  const status = parseStatusJson(device);
-
-  return {
-    digits: number(status.digits),
-    point: number(status.point),
-    tickSize: number(status.tickSize ?? status.tradeTickSize),
-    tickValue: number(status.tickValue ?? status.tradeTickValue),
-    volumeMin: number(status.volumeMin ?? status.volume_min),
-    volumeMax: number(status.volumeMax ?? status.volume_max),
-    volumeStep: number(status.volumeStep ?? status.volume_step),
-    stopsLevel: number(status.stopsLevel ?? status.tradeStopsLevel, 0),
-    freezeLevel: number(status.freezeLevel ?? status.tradeFreezeLevel, 0),
-    spreadPoints: number(status.spreadPoints),
-    symbolTradeAllowed:
-      number(device.symbol_trade_allowed, 0) === 1,
-    accountTradeAllowed:
-      status.accountTradeAllowed === true ||
-      number(status.accountTradeAllowed, 0) === 1
-  };
-}
-
-// ------------------------------------------------------------
-// POSITION SIZE CALCULATION
-// Uses tick size and tick value from MT5 telemetry.
-// EA must independently verify using OrderCalcProfit.
-// ------------------------------------------------------------
-
-function normalizeVolume(volume, metrics) {
-  const min = metrics.volumeMin;
-  const max = metrics.volumeMax;
-  const step = metrics.volumeStep;
-
-  if (
-    min === null || max === null || step === null ||
-    min <= 0 || max < min || step <= 0
-  ) {
-    return null;
-  }
-
-  const floored = Math.floor((volume + 1e-10) / step) * step;
-
-  // Never round upward to the broker minimum if that would
-  // exceed the permitted cash-risk budget.
-  if (floored < min) return null;
-
-  const bounded = Math.min(max, floored);
-  const precision = Math.max(0, Math.min(8,
-    (String(step).split(".")[1] || "").length
-  ));
-
-  return Number(bounded.toFixed(precision));
-}
-
-function calculatePositionSize({
-  equity,
-  riskPercent,
-  entry,
-  stopLoss,
-  metrics
-}) {
-  const tickSize = metrics.tickSize;
-  const tickValue = metrics.tickValue;
-
-  if (
-    !Number.isFinite(equity) || equity <= 0 ||
-    !Number.isFinite(tickSize) || tickSize <= 0 ||
-    !Number.isFinite(tickValue) || tickValue <= 0
-  ) {
-    return {
-      valid: false,
-      reason: "Missing or invalid broker tick-value information."
-    };
-  }
-
-  const stopDistance = Math.abs(entry - stopLoss);
-
-  if (stopDistance <= 0) {
-    return {
-      valid: false,
-      reason: "Stop-loss distance is invalid."
-    };
-  }
-
-  const cashRisk = equity * (riskPercent / 100);
-  const lossPerLot = (stopDistance / tickSize) * tickValue;
-
-  if (!Number.isFinite(lossPerLot) || lossPerLot <= 0) {
-    return {
-      valid: false,
-      reason: "Unable to calculate estimated loss per lot."
-    };
-  }
-
-  const rawVolume = cashRisk / lossPerLot;
-  const volume = normalizeVolume(rawVolume, metrics);
-
-  if (volume === null) {
-    return {
-      valid: false,
-      reason: "Calculated volume is below broker minimum or invalid."
-    };
-  }
-
-  const estimatedRisk = volume * lossPerLot;
-
-  if (estimatedRisk > cashRisk * 1.001) {
-    return {
-      valid: false,
-      reason: "Rounded volume exceeds the risk budget."
-    };
-  }
-
-  return {
-    valid: true,
-    volume,
-    cashRisk: round(cashRisk, 2),
-    estimatedRisk: round(estimatedRisk, 2),
-    lossPerLot: round(lossPerLot, 2),
-    stopDistance
-  };
-}
-
-// ------------------------------------------------------------
-// DAILY RISK RECORD
-// ------------------------------------------------------------
-
-function utcTradingDay() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-async function getOrCreateDailyRisk(db, device) {
-  const day = utcTradingDay();
-
-  let record = await db.prepare(`
-    SELECT *
-    FROM bot_daily_risk
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND trading_day = ?
-  `).bind(device.user_uid, device.id, day).first();
-
-  if (record) return record;
-
-  const equity = number(device.account_equity, 0);
-
-  await db.prepare(`
-    INSERT OR IGNORE INTO bot_daily_risk (
-      user_uid,
-      device_id,
-      trading_day,
-      starting_equity,
-      current_equity,
-      updated_at
-    ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-  `).bind(
-    device.user_uid,
-    device.id,
-    day,
-    equity,
-    equity
-  ).run();
-
-  record = await db.prepare(`
-    SELECT *
-    FROM bot_daily_risk
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND trading_day = ?
-  `).bind(device.user_uid, device.id, day).first();
-
-  return record;
-}
-
-async function updateDailyRisk(db, device) {
-  const record = await getOrCreateDailyRisk(db, device);
-
-  await db.prepare(`
-    UPDATE bot_daily_risk
-    SET current_equity = ?,
-        updated_at = CURRENT_TIMESTAMP
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND trading_day = ?
-  `).bind(
-    number(device.account_equity, 0),
-    device.user_uid,
-    device.id,
-    utcTradingDay()
-  ).run();
-
-  return record;
-}
-
-function calculateDailyDrawdown(record, currentEquity) {
-  const starting = number(record?.starting_equity, 0);
-
-  if (starting <= 0) {
-    return {
-      valid: false,
-      reason: "Daily starting equity is unavailable."
-    };
-  }
-
-  const drawdown = Math.max(
-    0,
-    ((starting - currentEquity) / starting) * 100
+  setText(
+    "integritySampleAge",
+    latestAge!==null?ageText(latestAge):"—"
   );
 
-  return {
-    valid: true,
-    startingEquity: starting,
-    currentEquity,
-    drawdownPercent: round(drawdown, 3)
-  };
-}
-
-// ------------------------------------------------------------
-// OPEN POSITION / PENDING COMMAND CHECKS
-// ------------------------------------------------------------
-
-async function countOpenTradeReports(db, device) {
-  // A partial close does not mean the broker position is fully closed.
-  const result = await db.prepare(`
-    SELECT COUNT(*) AS total
-    FROM trade_reports
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND symbol = ?
-      AND UPPER(status) IN ('OPEN', 'PLACED', 'EXECUTED', 'PARTIAL_CLOSED')
-  `).bind(
-    device.user_uid,
-    device.id,
-    SYMBOL
-  ).first();
-
-  return number(result?.total, 0);
-}
-
-async function hasActiveCommand(db, device) {
-  const result = await db.prepare(`
-    SELECT id
-    FROM trade_commands
-    WHERE user_uid = ?
-      AND device_id = ?
-      AND status IN ('PENDING', 'RECEIVED')
-      AND expires_at > ?
-    LIMIT 1
-  `).bind(
-    device.user_uid,
-    device.id,
-    isoNow()
-  ).first();
-
-  return Boolean(result);
-}
-
-// ------------------------------------------------------------
-// DETERMINISTIC RISK ENGINE
-// ------------------------------------------------------------
-
-async function evaluateTradeRisk({
-  db,
-  device,
-  settings,
-  candidate
-}) {
-  if (!validateDemoAccount(device)) {
-    return {
-      approved: false,
-      reason: "Execution is restricted to DEMO accounts."
-    };
-  }
-
-  const connection = getBrokerConnectionStatus(device);
-
-  if (!connection.connected) {
-    return {
-      approved: false,
-      reason: "MT5 device is not connected."
-    };
-  }
-
-  if (!connection.quoteFresh) {
-    return {
-      approved: false,
-      reason: "Broker quote is stale."
-    };
-  }
-
-  const metrics = getBrokerMetrics(device);
-
-  if (!metrics.symbolTradeAllowed || !metrics.accountTradeAllowed) {
-    return {
-      approved: false,
-      reason: "Broker or symbol trading permission is disabled."
-    };
-  }
-
-  if (
-    metrics.spreadPoints === null ||
-    metrics.spreadPoints > MAX_SPREAD_POINTS
-  ) {
-    return {
-      approved: false,
-      reason: "Spread is missing or exceeds the configured limit."
-    };
-  }
-
-  const equity = number(device.account_equity);
-  const balance = number(device.account_balance);
-  const bid = number(device.quote_bid);
-  const ask = number(device.quote_ask);
-
-  if (
-    equity === null || balance === null ||
-    equity <= 0 || balance <= 0 ||
-    bid === null || ask === null ||
-    bid <= 0 || ask <= bid
-  ) {
-    return {
-      approved: false,
-      reason: "Broker account or quote telemetry is invalid."
-    };
-  }
-
-  const riskPercent = clamp(
-    number(settings.risk_percent, DEFAULT_SETTINGS.risk_percent),
-    0.01,
-    MAX_RISK_PERCENT
+  setText(
+    "integrityCompleted",
+    data.lastCompletedCandleTime
+      ?"Available"
+      :"See analysis"
   );
 
-  const dailyLossLimit = clamp(
-    number(
-      settings.daily_loss_limit_percent,
-      DEFAULT_SETTINGS.daily_loss_limit_percent
-    ),
-    0.1,
-    MAX_DAILY_LOSS_PERCENT
+  setText(
+    "integrityAlignment",
+    data.dataState||"Not supplied"
   );
-
-  const maxPositions = clamp(
-    Math.floor(number(settings.max_open_positions, 1)),
-    1,
-    MAX_OPEN_POSITIONS
-  );
-
-  const minimumRR = Math.max(
-    1.5,
-    number(settings.minimum_risk_reward, 1.5)
-  );
-
-  const dailyRecord = await getOrCreateDailyRisk(db, device);
-  await updateDailyRisk(db, device);
-
-  const daily = calculateDailyDrawdown(dailyRecord, equity);
-
-  if (!daily.valid) {
-    return {
-      approved: false,
-      reason: daily.reason
-    };
-  }
-
-  if (daily.drawdownPercent >= dailyLossLimit) {
-    return {
-      approved: false,
-      reason: "Daily loss limit has been reached."
-    };
-  }
-
-  const openPositions = await countOpenTradeReports(db, device);
-
-  if (openPositions >= maxPositions) {
-    return {
-      approved: false,
-      reason: "Maximum open-position limit reached."
-    };
-  }
-
-  if (await hasActiveCommand(db, device)) {
-    return {
-      approved: false,
-      reason: "An active trade command already exists."
-    };
-  }
-
-  if (!["BUY", "SELL"].includes(candidate.signal)) {
-    return {
-      approved: false,
-      reason: "Candidate direction is invalid."
-    };
-  }
-
-  // BUY enters at ask; SELL enters at bid.
-  const entry = candidate.signal === "BUY" ? ask : bid;
-  const stopLoss = number(candidate.stopLoss);
-  const takeProfit = number(candidate.takeProfit);
-
-  if (
-    stopLoss === null || takeProfit === null ||
-    stopLoss <= 0 || takeProfit <= 0
-  ) {
-    return {
-      approved: false,
-      reason: "Stop-loss or take-profit is invalid."
-    };
-  }
-
-  const stopDistance = Math.abs(entry - stopLoss);
-  const targetDistance = Math.abs(takeProfit - entry);
-
-  if (stopDistance <= 0 || targetDistance <= 0) {
-    return {
-      approved: false,
-      reason: "Invalid entry, stop-loss or take-profit distance."
-    };
-  }
-
-  const actualRR = targetDistance / stopDistance;
-
-  if (actualRR < minimumRR) {
-    return {
-      approved: false,
-      reason: "Trade does not meet minimum risk-to-reward."
-    };
-  }
-
-  if (
-    candidate.signal === "BUY" &&
-    !(stopLoss < entry && takeProfit > entry)
-  ) {
-    return {
-      approved: false,
-      reason: "BUY price levels are inconsistent."
-    };
-  }
-
-  if (
-    candidate.signal === "SELL" &&
-    !(stopLoss > entry && takeProfit < entry)
-  ) {
-    return {
-      approved: false,
-      reason: "SELL price levels are inconsistent."
-    };
-  }
-
-  const point = metrics.point;
-  const digits = metrics.digits;
-
-  if (
-    point === null || point <= 0 ||
-    digits === null || digits < 0 || digits > 10
-  ) {
-    return {
-      approved: false,
-      reason: "Broker symbol precision information is missing."
-    };
-  }
-
-  const minimumStopPoints = Math.max(
-    metrics.stopsLevel || 0,
-    metrics.freezeLevel || 0
-  );
-
-  if (stopDistance / point < minimumStopPoints) {
-    return {
-      approved: false,
-      reason: "Stop-loss is inside the broker minimum distance."
-    };
-  }
-
-  const sizing = calculatePositionSize({
-    equity,
-    riskPercent,
-    entry,
-    stopLoss,
-    metrics
-  });
-
-  if (!sizing.valid) {
-    return {
-      approved: false,
-      reason: sizing.reason
-    };
-  }
-
-  return {
-    approved: true,
-    symbol: SYMBOL,
-    direction: candidate.signal,
-    volume: sizing.volume,
-    entryReference: round(entry, digits),
-    stopLoss: round(stopLoss, digits),
-    takeProfit: round(takeProfit, digits),
-    riskPercent,
-    riskAmount: sizing.cashRisk,
-    estimatedRisk: sizing.estimatedRisk,
-    riskReward: round(actualRR, 2),
-    equity,
-    balance,
-    spreadPoints: metrics.spreadPoints,
-    dailyDrawdownPercent: daily.drawdownPercent,
-    strategyVersion: STRATEGY_VERSION
-  };
 }
 
-// ------------------------------------------------------------
-// TRADE COMMAND CREATION
-// Only called after technical, AI and risk approval.
-// ------------------------------------------------------------
-
-async function createTradeCommand(db, device, risk, candidate, ai) {
-  const commandId = randomHex(16);
-  const now = new Date();
-  const expires = new Date(
-    now.getTime() + COMMAND_EXPIRY_SECONDS * 1000
-  );
-
-  const payload = {
-    commandId,
-    symbol: SYMBOL,
-    action: "OPEN_MARKET",
-    direction: risk.direction,
-    volume: risk.volume,
-    entryReference: risk.entryReference,
-    stopLoss: risk.stopLoss,
-    takeProfit: risk.takeProfit,
-    riskAmount: risk.riskAmount,
-    riskPercent: risk.riskPercent,
-    riskReward: risk.riskReward,
-    strategyVersion: STRATEGY_VERSION,
-    technicalReason: candidate.reason,
-    aiReason: ai.reason,
-    aiModel: ai.model,
-    createdAt: now.toISOString(),
-    expiresAt: expires.toISOString(),
-    accountMode: "DEMO"
-  };
-
-  const insert = await db.prepare(`
-    INSERT INTO trade_commands (
-      id,
-      user_uid,
-      device_id,
-      command_type,
-      payload,
-      status,
-      created_at,
-      expires_at
-    )
-    SELECT ?, ?, ?, 'OPEN_MARKET', ?, 'PENDING', ?, ?
-    WHERE NOT EXISTS (
-      SELECT 1
-      FROM trade_commands
-      WHERE user_uid = ?
-        AND device_id = ?
-        AND status IN ('PENDING', 'RECEIVED')
-        AND expires_at > ?
-    )
-  `).bind(
-    commandId,
-    device.user_uid,
-    device.id,
-    JSON.stringify(payload),
-    now.toISOString(),
-    expires.toISOString(),
-    device.user_uid,
-    device.id,
-    now.toISOString()
-  ).run();
-
-  if (number(insert.meta?.changes, 0) !== 1) {
-    return {
-      created: false,
-      reason: "Another active command exists."
-    };
-  }
-
-  return {
-    created: true,
-    commandId,
-    expiresAt: expires.toISOString(),
-    payload
-  };
-}
-
-// ------------------------------------------------------------
-// AUTOMATION DECISION PIPELINE
-// Called by the scheduled/analysis endpoint in Part 3.
-// ------------------------------------------------------------
-
-async function runAutomatedTradingCycle(env, userUid, device) {
-  const db = requireDatabase(env);
-  const settings = await getBotSettings(db, userUid);
-
-  if (number(settings.automation_enabled, 0) !== 1) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "DISABLED",
-      reason: "Automation is disabled in bot settings."
-    };
-  }
-
-  // This is a hard server-side account-mode gate.
-  if (!validateDemoAccount(device)) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED",
-      reason: "Only Exness DEMO accounts are permitted."
-    };
-  }
-
-  if (String(settings.execution_mode || "").toUpperCase() !== "DEMO") {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED",
-      reason: "Execution mode must explicitly be DEMO."
-    };
-  }
-
-  const connection = getBrokerConnectionStatus(device);
-
-  if (!connection.connected || !connection.quoteFresh) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED",
-      reason: connection.reason
-    };
-  }
-
-  const marketData = {};
-
-  for (const timeframe of STRATEGY_TIMEFRAMES) {
-    marketData[timeframe] = await getBrokerMarketData(
-      db,
-      device,
-      timeframe,
-      500
-    );
-
-    if (!marketData[timeframe].indicators.valid) {
-      return {
-        success: true,
-        signal: "WAIT",
-        execution: "BLOCKED",
-        reason: marketData[timeframe].indicators.reason
-      };
-    }
-  }
-
-  const candidate = buildTechnicalCandidate(marketData);
-
-  if (!["BUY", "SELL"].includes(candidate.signal)) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "NO_TRADE",
-      reason: candidate.reason,
-      strategyVersion: STRATEGY_VERSION
-    };
-  }
-
-  let ai;
-
-  try {
-    ai = await confirmWithGemini(env, candidate, marketData);
-  } catch (error) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED",
-      reason: `AI confirmation failed: ${error.message}`
-    };
-  }
-
-  if (!ai.approved) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "REJECTED_BY_AI",
-      reason: ai.reason
-    };
-  }
-
-  const risk = await evaluateTradeRisk({
-    db,
-    device,
-    settings,
-    candidate
-  });
-
-  if (!risk.approved) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED_BY_RISK",
-      reason: risk.reason
-    };
-  }
-
-  const command = await createTradeCommand(
-    db,
-    device,
-    risk,
-    candidate,
-    ai
-  );
-
-  if (!command.created) {
-    return {
-      success: true,
-      signal: "WAIT",
-      execution: "BLOCKED",
-      reason: command.reason
-    };
-  }
-
-  return {
-    success: true,
-    signal: candidate.signal,
-    execution: "COMMAND_QUEUED",
-    commandId: command.commandId,
-    expiresAt: command.expiresAt,
-    risk,
-    ai: {
-      decision: ai.decision,
-      reason: ai.reason,
-      model: ai.model
-    },
-    strategyVersion: STRATEGY_VERSION
-  };
-}
-
-// ============================================================
-// END OF PART 2
-// CONTINUE DIRECTLY WITH PART 3.
-// ============================================================
-
-// ============================================================
-// MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// PART 3 OF 3
-// MT5 pairing, heartbeat, candle ingestion, command polling,
-// acknowledgements, reports, settings, analysis and routing.
-// Append directly after Part 2.
-// ============================================================
-
-// ------------------------------------------------------------
-// USER AUTHENTICATION HELPERS
-// ------------------------------------------------------------
-
-async function requireUser(request) {
-  try {
-    return await getAuthenticatedUser(request);
-  } catch (error) {
-    throw new Error(`AUTH:${error.message}`);
-  }
-}
-
-async function requireDevice(request, env) {
-  try {
-    return await getAuthenticatedDevice(request, env);
-  } catch (error) {
-    throw new Error(`DEVICE:${error.message}`);
-  }
-}
-
-// ------------------------------------------------------------
-// PAIRING CODE GENERATION
-// ------------------------------------------------------------
-
-async function createPairCode(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  const code = String(
-    Math.floor(100000 + Math.random() * 900000)
-  );
-
-  const codeHash = await sha256Hex(code);
-  const id = randomHex(16);
-
-  const expires = new Date(Date.now() + 10 * 60 * 1000);
-
-  await db.prepare(`
-    INSERT INTO device_pair_codes (
-      id,
-      user_uid,
-      code_hash,
-      expires_at,
-      created_at
-    ) VALUES (?, ?, ?, ?, ?)
-  `).bind(
-    id,
-    user.uid,
-    codeHash,
-    expires.toISOString(),
-    isoNow()
-  ).run();
-
-  return json({
-    success: true,
-    pairingCode: code,
-    expiresAt: expires.toISOString(),
-    expiresInSeconds: 600
-  });
-}
-
-// ------------------------------------------------------------
-// MT5 DEVICE PAIRING
-// ------------------------------------------------------------
-
-async function mt5Pair(request, env) {
-  const body = await readJsonBody(request);
-
-  if (!body) {
-    return errorResponse("Invalid pairing request.");
-  }
-
-  const code = String(
-    body.pairingCode || body.code || ""
-  ).trim();
-
-  if (!/^\d{6}$/.test(code)) {
-    return errorResponse("A valid six-digit pairing code is required.");
-  }
-
-  if (!env.EA_SHARED_SECRET) {
-    return errorResponse("EA_SHARED_SECRET is not configured.", 500);
-  }
-
-  const db = requireDatabase(env);
-  const codeHash = await sha256Hex(code);
-
-  const pairRecord = await db.prepare(`
-    SELECT *
-    FROM device_pair_codes
-    WHERE code_hash = ?
-      AND used_at IS NULL
-      AND expires_at > ?
-    LIMIT 1
-  `).bind(codeHash, isoNow()).first();
-
-  if (!pairRecord) {
-    return errorResponse("Pairing code is invalid, expired or already used.", 401);
-  }
-
-  const deviceId = randomHex(16);
-  const deviceToken = randomHex(32);
-  const tokenHash = await sha256Hex(
-    `${env.EA_SHARED_SECRET}:${deviceToken}`
-  );
-
-  const deviceName = String(
-    body.deviceName || "MentorForexBot Desktop"
-  ).slice(0, 100);
-
-  // Consume the pairing code only if it has not already been used.
-  const consumed = await db.prepare(`
-    UPDATE device_pair_codes
-    SET used_at = ?
-    WHERE id = ?
-      AND used_at IS NULL
-      AND expires_at > ?
-  `).bind(
-    isoNow(),
-    pairRecord.id,
-    isoNow()
-  ).run();
-
-  if (number(consumed.meta?.changes, 0) !== 1) {
-    return errorResponse("Pairing code has already been consumed.", 409);
-  }
-
-  await db.prepare(`
-    INSERT INTO bot_devices (
-      id,
-      user_uid,
-      device_name,
-      broker,
-      symbol,
-      status,
-      token_hash,
-      token_last4,
-      paired_at,
-      account_trade_mode,
-      created_at
-    ) VALUES (
-      ?, ?, ?, 'Exness', ?, 'paired',
-      ?, ?, ?, 'UNKNOWN', ?
-    )
-  `).bind(
-    deviceId,
-    pairRecord.user_uid,
-    deviceName,
-    SYMBOL,
-    tokenHash,
-    deviceToken.slice(-4),
-    isoNow(),
-    isoNow()
-  ).run();
-
-  return json({
-    success: true,
-    paired: true,
-    deviceId,
-    deviceToken,
-    deviceName,
-    symbol: SYMBOL,
-    message: "Device paired. Store the device token securely."
-  });
-}
-
-// ------------------------------------------------------------
-// MT5 HEARTBEAT AND TELEMETRY
-// ------------------------------------------------------------
-
-async function mt5Heartbeat(request, env) {
-  const device = await requireDevice(request, env);
-  const body = await readJsonBody(request);
-
-  if (!body) {
-    return errorResponse("Invalid heartbeat payload.");
-  }
-
-  const db = requireDatabase(env);
-
-  const tradeMode = String(
-    body.accountTradeMode || body.tradeMode || "UNKNOWN"
-  ).toUpperCase();
-
-  const allowedModes = ["DEMO", "REAL", "CONTEST", "UNKNOWN"];
-
-  if (!allowedModes.includes(tradeMode)) {
-    return errorResponse("Invalid account trade mode.");
-  }
-
-  const balance = number(body.balance ?? body.accountBalance);
-  const equity = number(body.equity ?? body.accountEquity);
-  const bid = number(body.bid);
-  const ask = number(body.ask);
-
-  if (
-    balance === null || equity === null ||
-    balance < 0 || equity < 0
-  ) {
-    return errorResponse("Invalid account balance or equity.");
-  }
-
-  const quoteTime = body.quoteTime || body.quote_time || null;
-
-  const statusPayload = {
-    digits: number(body.digits),
-    point: number(body.point),
-    tickSize: number(body.tickSize ?? body.tradeTickSize),
-    tickValue: number(body.tickValue ?? body.tradeTickValue),
-    volumeMin: number(body.volumeMin ?? body.volume_min),
-    volumeMax: number(body.volumeMax ?? body.volume_max),
-    volumeStep: number(body.volumeStep ?? body.volume_step),
-    stopsLevel: number(body.stopsLevel ?? body.tradeStopsLevel, 0),
-    freezeLevel: number(body.freezeLevel ?? body.tradeFreezeLevel, 0),
-    spreadPoints: number(body.spreadPoints),
-    accountTradeAllowed: body.accountTradeAllowed === true,
-    symbolTradeAllowed: body.symbolTradeAllowed === true,
-    terminalConnected: body.terminalConnected === true,
-    brokerCompany: String(body.company || body.broker || "Exness").slice(0, 100),
-    brokerServer: String(body.server || "").slice(0, 100),
-    accountLogin: String(body.accountLogin || "").slice(0, 40),
-    quoteTime
-  };
-
-  await db.prepare(`
-    UPDATE bot_devices
-    SET
-      status = 'paired',
-      last_seen = ?,
-      account_trade_mode = ?,
-      account_currency = ?,
-      account_balance = ?,
-      account_equity = ?,
-      quote_bid = ?,
-      quote_ask = ?,
-      quote_time = ?,
-      symbol_trade_allowed = ?,
-      last_status_json = ?
-    WHERE id = ?
-      AND user_uid = ?
-  `).bind(
-    isoNow(),
-    tradeMode,
-    String(body.currency || "USD").slice(0, 10),
-    balance,
-    equity,
-    bid,
-    ask,
-    quoteTime,
-    statusPayload.symbolTradeAllowed ? 1 : 0,
-    JSON.stringify(statusPayload),
-    device.id,
-    device.user_uid
-  ).run();
-
-  const updatedDevice = await getDeviceById(
-    db,
-    device.id,
-    device.user_uid
-  );
-
-  const connection = getBrokerConnectionStatus(updatedDevice);
-
-  return json({
-    success: true,
-    heartbeat: true,
-    connected: connection.connected,
-    quoteFresh: connection.quoteFresh,
-    accountTradeMode: tradeMode,
-    automationAllowed:
-      tradeMode === "DEMO" &&
-      statusPayload.accountTradeAllowed &&
-      statusPayload.symbolTradeAllowed,
-    executionMode: tradeMode === "DEMO" ? "DEMO" : "BLOCKED",
-    message: tradeMode === "DEMO"
-      ? "DEMO telemetry received."
-      : "Telemetry received. Automated execution is blocked."
-  });
-}
-
-// ------------------------------------------------------------
-// MT5 CANDLE UPLOAD
-// ------------------------------------------------------------
-
-async function mt5UploadCandles(request, env) {
-  const device = await requireDevice(request, env);
-  const body = await readJsonBody(request);
-
-  if (!body) {
-    return errorResponse("Invalid candle upload payload.");
-  }
-
-  const timeframe = normalizeTimeframe(body.timeframe);
-  const candles = body.candles;
-
-  if (!timeframe) {
-    return errorResponse("Unsupported timeframe.");
-  }
-
-  if (!Array.isArray(candles) || candles.length < 1) {
-    return errorResponse("Candle array is required.");
-  }
-
-  if (candles.length > MAX_CANDLE_BATCH_SIZE) {
-    return errorResponse(
-      `Maximum batch size is ${MAX_CANDLE_BATCH_SIZE}.`
-    );
-  }
-
-  const db = requireDatabase(env);
-  const interval = intervalSeconds(timeframe);
-  const now = unixNow();
-
-  let accepted = 0;
-  let rejected = 0;
-
-  const insert = db.prepare(`
-    INSERT INTO market_candles (
-      device_id,
-      user_uid,
-      symbol,
-      timeframe,
-      candle_time,
-      open,
-      high,
-      low,
-      close,
-      tick_volume,
-      spread,
-      real_volume,
-      received_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_id, symbol, timeframe, candle_time)
-    DO UPDATE SET
-      open = excluded.open,
-      high = excluded.high,
-      low = excluded.low,
-      close = excluded.close,
-      tick_volume = excluded.tick_volume,
-      spread = excluded.spread,
-      real_volume = excluded.real_volume,
-      received_at = excluded.received_at
-  `);
-
-  const statements = [];
-
-  for (const candle of candles) {
-    const timestamp = toUnixSeconds(
-      candle.time ?? candle.timestamp ?? candle.candle_time
-    );
-
-    const open = number(candle.open);
-    const high = number(candle.high);
-    const low = number(candle.low);
-    const close = number(candle.close);
-
-    const tickVolume = number(
-      candle.tickVolume ?? candle.tick_volume ?? candle.volume,
-      0
-    );
-
-    const spread = number(candle.spread, 0);
-    const realVolume = number(
-      candle.realVolume ?? candle.real_volume,
-      0
-    );
-
-    const valid =
-      timestamp !== null &&
-      timestamp % interval === 0 &&
-      timestamp < now - interval &&
-      now - timestamp <= MAX_CANDLE_AGE_SECONDS &&
-      open !== null && high !== null &&
-      low !== null && close !== null &&
-      high >= low &&
-      high >= Math.max(open, close) &&
-      low <= Math.min(open, close) &&
-      tickVolume >= 0 &&
-      spread >= 0 &&
-      realVolume >= 0;
-
-    if (!valid) {
-      rejected++;
-      continue;
-    }
-
-    statements.push(insert.bind(
-      device.id,
-      device.user_uid,
-      SYMBOL,
-      timeframe,
-      timestamp,
-      open,
-      high,
-      low,
-      close,
-      tickVolume,
-      spread,
-      realVolume,
-      isoNow()
-    ));
-
-    accepted++;
-  }
-
-  if (statements.length) {
-    await db.batch(statements);
-  }
-
-  return json({
-    success: true,
-    timeframe,
-    accepted,
-    rejected,
-    totalReceived: candles.length
-  });
-}
-
-// ------------------------------------------------------------
-// MT5 COMMAND POLLING
-// Atomic PENDING -> RECEIVED claim.
-// Expired commands are marked EXPIRED.
-// ------------------------------------------------------------
-
-async function mt5GetCommands(request, env) {
-  const device = await requireDevice(request, env);
-  const db = requireDatabase(env);
-
-  await db.prepare(`
-    UPDATE trade_commands
-    SET status = 'EXPIRED'
-    WHERE device_id = ?
-      AND status IN ('PENDING', 'RECEIVED')
-      AND expires_at <= ?
-  `).bind(device.id, isoNow()).run();
-
-  // A command is claimed once. The conditional UPDATE prevents
-  // another polling request from claiming the same PENDING row.
-  const claimed = await db.prepare(`
-    UPDATE trade_commands
-    SET status = 'RECEIVED',
-        acknowledged_at = ?
-    WHERE id = (
-      SELECT id
-      FROM trade_commands
-      WHERE device_id = ?
-        AND user_uid = ?
-        AND status = 'PENDING'
-        AND expires_at > ?
-      ORDER BY created_at ASC
-      LIMIT 1
-    )
-    AND status = 'PENDING'
-    AND expires_at > ?
-    RETURNING id, command_type, payload, created_at, expires_at
-  `).bind(
-    isoNow(),
-    device.id,
-    device.user_uid,
-    isoNow(),
-    isoNow()
-  ).first();
-
-  if (!claimed) {
-    return json({
-      success: true,
-      command: null,
-      executionMode: "DEMO",
-      message: "No pending command."
+/* TIMEFRAME CONTROLS */
+document.querySelectorAll("[data-tf]").forEach(button=>{
+  button.addEventListener("click",async()=>{
+    currentTF=button.dataset.tf;
+
+    document.querySelectorAll("[data-tf]").forEach(item=>{
+      item.classList.toggle("active",item===button);
     });
+
+    $("analysisTF").value=currentTF;
+
+    try{
+      await loadCandles(currentTF);
+      await runAnalysis(false);
+    }catch(error){
+      message(error.message,"error-notice");
+    }
+  });
+});
+
+$("analysisTF").addEventListener("change",async()=>{
+  currentTF=$("analysisTF").value;
+
+  document.querySelectorAll("[data-tf]").forEach(button=>{
+    button.classList.toggle(
+      "active",
+      button.dataset.tf===currentTF
+    );
+  });
+
+  try{
+    await loadCandles(currentTF);
+  }catch(error){
+    message(error.message,"error-notice");
   }
+});
 
-  let payload;
-
-  try {
-    payload = JSON.parse(claimed.payload);
-  } catch {
-    await db.prepare(`
-      UPDATE trade_commands
-      SET status = 'FAILED',
-          completed_at = ?,
-          result = ?
-      WHERE id = ?
-        AND device_id = ?
-        AND status = 'RECEIVED'
-    `).bind(
-      isoNow(),
-      JSON.stringify({ error: "Stored command payload is invalid." }),
-      claimed.id,
-      device.id
-    ).run();
-
-    return errorResponse("Stored trade command is invalid.", 500);
+$("candleRange").addEventListener("change",async()=>{
+  try{
+    await loadCandles(currentTF);
+  }catch(error){
+    message(error.message,"error-notice");
   }
+});
 
-  // Recheck account mode immediately before returning the command.
-  const freshDevice = await getDeviceById(
-    db,
-    device.id,
-    device.user_uid
+/* ANALYSIS RESPONSE NORMALIZATION */
+function extractAnalysis(data){
+  const source=data.analysis||data.result||data;
+
+  const analysis={
+    ...source,
+
+    signal:String(
+      source.signal||
+      source.action||
+      source.direction||
+      "WAIT"
+    ).toUpperCase(),
+
+    entry:
+      source.entry??
+      source.entryPrice??
+      source.entry_zone?.mid,
+
+    stopLoss:
+      source.stopLoss??
+      source.stop_loss??
+      source.sl,
+
+    takeProfit1:
+      source.takeProfit1??
+      source.tp1??
+      source.take_profit_1,
+
+    takeProfit2:
+      source.takeProfit2??
+      source.tp2??
+      source.take_profit_2,
+
+    takeProfit3:
+      source.takeProfit3??
+      source.tp3??
+      source.take_profit_3,
+
+    confidence:
+      source.confidence??
+      source.dataQualityScore,
+
+    indicators:
+      source.indicators||{},
+
+    reasons:
+      source.reasons||
+      source.reason||
+      [],
+
+    tradePermission:
+      source.tradePermission||
+      data.tradePermission||
+      "NO_TRADE"
+  };
+
+  return analysis;
+}
+
+/* ANALYSIS AGE */
+function updateSignalAge(){
+  if(!lastAnalysisAt)return;
+
+  const minutes=Math.floor(
+    (Date.now()-lastAnalysisAt.getTime())/60000
   );
 
-  if (!validateDemoAccount(freshDevice)) {
-    await db.prepare(`
-      UPDATE trade_commands
-      SET status = 'FAILED',
-          completed_at = ?,
-          result = ?
-      WHERE id = ?
-        AND device_id = ?
-        AND status = 'RECEIVED'
-    `).bind(
-      isoNow(),
-      JSON.stringify({ error: "Account is not DEMO." }),
-      claimed.id,
-      device.id
-    ).run();
+  const old=minutes>TF_MIN[currentTF]*2;
 
-    return errorResponse("Execution blocked: account is not DEMO.", 403);
+  $("signalTime").className=old?"red":"";
+
+  setText(
+    "signalTime",
+    `${lastAnalysisAt.toLocaleTimeString()} · ${
+      minutes<1?"just now":minutes+" min ago"
+    }${old?" · may be outdated":""}`
+  );
+}
+
+/* UPDATE ANALYSIS DISPLAY */
+function updateAnalysisUI(analysis,data={}){
+  latestAnalysis=analysis;
+  lastAnalysisAt=new Date();
+
+  const bullish=analysis.signal==="BUY";
+  const bearish=analysis.signal==="SELL";
+
+  const color=bullish?"green":bearish?"red":"";
+
+  $("signalDirection").className=color;
+  setText("signalDirection",analysis.signal);
+
+  const confidence=num(analysis.confidence);
+
+  setText(
+    "signalConfidence",
+    confidence!==null
+      ?`Data / confidence score: ${confidence} · Not a win probability`
+      :"Confidence score not supplied"
+  );
+
+  setText("signalEntry",fmt(analysis.entry));
+  setText("signalSL",fmt(analysis.stopLoss));
+  setText("signalTP1",fmt(analysis.takeProfit1));
+  setText("signalTP2",fmt(analysis.takeProfit2));
+
+  updateSignalAge();
+
+  const reasons=Array.isArray(analysis.reasons)
+    ?analysis.reasons.join(" · ")
+    :String(analysis.reasons||"No explanation returned.");
+
+  setText("signalReason",reasons);
+
+  // Worker v1.73 returns flat indicators and marketData["15m"].indicators.
+  // Accept both shapes to remain compatible with older saved analyses.
+  const timeframeData=analysis.marketData?.[analysis.timeframe||currentTF]||analysis.marketData?.["15m"]||{};
+  const indicators=analysis.indicators||timeframeData.indicators||analysis.candidate?.indicators||{};
+
+  const rsi=indicators.rsi14 ?? indicators.rsi;
+  const atr=indicators.atr14 ?? indicators.atr;
+  const ema20=indicators.ema20 ?? indicators.EMA20;
+  const ema50=indicators.ema50 ?? indicators.EMA50;
+
+  setText("rsiValue",rsi!==undefined?fmt(rsi):"—");
+
+  setText(
+    "rsiStatus",
+    rsi!==undefined
+      ?(
+        Number(rsi)>70
+          ?"Potentially overbought"
+          :Number(rsi)<30
+            ?"Potentially oversold"
+            :"Neutral RSI zone"
+      )
+      :"Not returned"
+  );
+
+  setText("atrValue",atr!==undefined?fmt(atr):"—");
+  setText("ema20",fmt(ema20));
+  setText("ema50",fmt(ema50));
+
+  setText("techEMA20",fmt(ema20));
+  setText("techEMA50",fmt(ema50));
+  setText("techRSI",rsi!==undefined?fmt(rsi):"—");
+  setText("techATR",atr!==undefined?fmt(atr):"—");
+  setText("techSupport",fmt(indicators.support));
+  setText("techResistance",fmt(indicators.resistance));
+
+  setText(
+    "techTrend",
+    analysis.trend||"Not supplied"
+  );
+
+  setText(
+    "techMomentum",
+    analysis.momentum||"Not supplied"
+  );
+
+  setText(
+    "techVolatility",
+    analysis.volatility||"Not supplied"
+  );
+
+  setText("techSignal",analysis.signal);
+
+  setText(
+    "technicalExplanation",
+    analysis.reason||
+    reasons
+  );
+
+  setText(
+    "marketDirection",
+    analysis.trend||analysis.signal
+  );
+
+  setText(
+    "marketDirectionSub",
+    `Analysis timeframe: ${analysis.timeframe||currentTF}`
+  );
+
+  const entryForRR=num(analysis.entry ?? analysis.candidate?.entryReference);
+  const stopForRR=num(analysis.stopLoss ?? analysis.candidate?.stopLoss);
+  const targetForRR=num(analysis.takeProfit1 ?? analysis.takeProfit ?? analysis.candidate?.takeProfit);
+  const suppliedRR=num(analysis.riskReward ?? analysis.risk_reward ?? analysis.candidate?.riskReward);
+  const calculatedRR=(entryForRR!==null&&stopForRR!==null&&targetForRR!==null&&Math.abs(entryForRR-stopForRR)>0)
+    ?Math.abs(targetForRR-entryForRR)/Math.abs(entryForRR-stopForRR)
+    :null;
+  const riskRewardValue=suppliedRR!==null?`${suppliedRR.toFixed(2)} : 1`:
+    calculatedRR!==null?`${calculatedRR.toFixed(2)} : 1`:"—";
+  setText("riskReward",riskRewardValue);
+
+  $("techSignal").className=color;
+
+  $("copyPlanBtn").disabled=!(
+    (bullish||bearish)&&
+    num(analysis.entry)!==null&&
+    num(analysis.stopLoss)!==null
+  );
+
+  if(candleSeries){
+    drawLevels(analysis);
   }
 
-  return json({
-    success: true,
-    command: {
-      id: claimed.id,
-      type: claimed.command_type,
-      payload,
-      createdAt: claimed.created_at,
-      expiresAt: claimed.expires_at
+  const integrity=analysis.dataIntegrity||{};
+
+  setText(
+    "integrityCompleted",
+    integrity.completedCandleCount??"—"
+  );
+
+  setText(
+    "integrityTotal",
+    integrity.totalCandleCount??"—"
+  );
+
+  setText(
+    "integrityCoverage",
+    integrity.coverageHours!==undefined
+      ?`${Number(integrity.coverageHours).toFixed(2)} hours`
+      :"—"
+  );
+
+  setText(
+    "integritySampleAge",
+    integrity.latestSampleAgeSeconds!==undefined
+      ?ageText(integrity.latestSampleAgeSeconds)
+      :"—"
+  );
+
+  setText(
+    "integrityAlignment",
+    integrity.priceAlignment??"Not supplied"
+  );
+
+  setText(
+    "integrityScore",
+    analysis.dataQualityScore!==undefined
+      ?String(analysis.dataQualityScore)
+      :"—"
+  );
+}
+
+/* RUN TECHNICAL ANALYSIS */
+async function runAnalysis(){
+  const timeframe=$("analysisTF").value||currentTF;
+  const range=$("candleRange").value||"2d";
+
+  /*
+    Worker v1.72 contract:
+    POST /api/analyze
+    Firebase Bearer token required.
+    The Worker builds analysis from the paired device's uploaded MT5 candles.
+  */
+  const data=await authenticatedRequest("/api/analyze",{
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json"
     },
-    executionMode: "DEMO"
+    body:JSON.stringify({
+      interval:timeframe,
+      range
+    })
   });
+
+  const analysis=extractAnalysis(data);
+
+  if(!["BUY","SELL","WAIT"].includes(analysis.signal)){
+    throw new Error("Analysis engine returned an invalid signal.");
+  }
+
+  updateAnalysisUI(analysis,data);
+
+  return data;
 }
 
-// ------------------------------------------------------------
-// MT5 COMMAND ACKNOWLEDGEMENT
-// ------------------------------------------------------------
+$("runAnalysisBtn").addEventListener("click",async()=>{
+  const button=$("runAnalysisBtn");
 
-async function mt5AcknowledgeCommand(request, env) {
-  const device = await requireDevice(request, env);
-  const body = await readJsonBody(request);
+  button.disabled=true;
 
-  if (!body) {
-    return errorResponse("Invalid acknowledgement payload.");
-  }
+  try{
+    await runAnalysis();
 
-  const commandId = String(body.commandId || body.id || "");
-  const status = String(body.status || "").toUpperCase();
-
-  if (!/^[a-f0-9]{32}$/i.test(commandId)) {
-    return errorResponse("Invalid command ID.");
-  }
-
-  if (!["COMPLETED", "FAILED"].includes(status)) {
-    return errorResponse("Invalid command status.");
-  }
-
-  const db = requireDatabase(env);
-
-  const result = await db.prepare(`
-    UPDATE trade_commands
-    SET
-      status = ?,
-      completed_at = ?,
-      result = ?
-    WHERE id = ?
-      AND user_uid = ?
-      AND device_id = ?
-      AND status = 'RECEIVED'
-  `).bind(
-    status,
-    isoNow(),
-    JSON.stringify(body.result || {}),
-    commandId,
-    device.user_uid,
-    device.id
-  ).run();
-
-  if (number(result.meta?.changes, 0) !== 1) {
-    return errorResponse(
-      "Command not found, not claimed by this device, or already completed.",
-      409
+    message(
+      "Analysis completed. The Worker has handled the authenticated history request.",
+      "success-notice"
     );
-  }
 
-  return json({
-    success: true,
-    acknowledged: true,
-    commandId,
-    status
-  });
+    await loadHistory();
+
+  }catch(error){
+    message(error.message,"error-notice");
+  }finally{
+    button.disabled=false;
+  }
+});
+
+$("runMultiBtn").addEventListener("click",async()=>{
+  const button=$("runMultiBtn");
+
+  button.disabled=true;
+
+  try{
+    currentTF=$("analysisTF").value;
+
+    await loadCandles(currentTF);
+    await runAnalysis();
+    await loadHistory();
+
+    message(
+      `${currentTF.toUpperCase()} analysis completed.`,
+      "success-notice"
+    );
+
+  }catch(error){
+    message(error.message,"error-notice");
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* COPY ANALYSIS */
+$("copyPlanBtn").addEventListener("click",async()=>{
+  const analysis=latestAnalysis;
+
+  if(!analysis)return;
+
+  const text=[
+    `XAUUSDm ${analysis.signal} · ${$("analysisTF").value.toUpperCase()}`,
+    `Entry reference: ${fmt(analysis.entry)}`,
+    `Stop loss reference: ${fmt(analysis.stopLoss)}`,
+    `TP1 reference: ${fmt(analysis.takeProfit1)}`,
+    `TP2 reference: ${fmt(analysis.takeProfit2)}`,
+    `Generated: ${lastAnalysisAt?.toLocaleString()||"Unknown"}`,
+    "REFERENCE ONLY · NO TRADE EXECUTION AUTHORIZED"
+  ].join("\n");
+
+  try{
+    await navigator.clipboard.writeText(text);
+    message("Analysis references copied.","success-notice");
+  }catch{
+    message("Copy failed. Your browser blocked clipboard access.","error-notice");
+  }
+});
+
+/* GEMINI AI */
+$("runAIBtn").addEventListener("click",async()=>{
+  const button=$("runAIBtn");
+
+  button.disabled=true;
+
+  $("aiOutput").textContent=
+    "Requesting a fresh AI assessment from the Worker...";
+
+  try{
+    if(!currentUser){
+      throw new Error("You must be signed in.");
+    }
+
+    const interval=$("analysisTF").value||currentTF;
+    const range=$("candleRange").value||"2d";
+
+    /*
+      Worker v1.72 contract:
+      POST /api/analyze
+      JSON body: { interval, range }
+      Firebase Bearer token required.
+    */
+    const data=await authenticatedRequest("/api/analyze",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        interval,
+        range
+      })
+    });
+
+    if(!data.success){
+      throw new Error(data.error||"AI request was not successful.");
+    }
+
+    const result=data;
+
+    if(!result || !result.success){
+      throw new Error(result?.error||"Analysis endpoint returned no assessment.");
+    }
+
+    $("aiOutput").textContent=JSON.stringify({
+      symbol:result.symbol,
+      signal:result.signal,
+      trend:result.trend,
+      reason:result.reason,
+      candidate:result.candidate,
+      marketData:result.marketData,
+      executionAllowed:result.executionAllowed,
+      executionMode:result.executionMode,
+      strategyVersion:result.strategyVersion
+    },null,2);
+
+    setText("aiModel","Worker technical analysis");
+    setText("aiFallback","Not applicable");
+    setText("aiDirection",result.signal||"See assessment");
+    setText("aiHistorySaved","Yes");
+    await loadHistory();
+
+  }catch(error){
+    $("aiOutput").textContent=
+      "AI assessment unavailable: "+error.message;
+
+    setText("aiModel","Unavailable");
+
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* RISK CALCULATOR */
+function stepDecimals(step){
+  const value=String(step);
+
+  return value.includes(".")
+    ?value.split(".")[1].length
+    :0;
 }
 
-// ------------------------------------------------------------
-// MT5 TRADE REPORT
-// ------------------------------------------------------------
+$("calculateRiskBtn").addEventListener("click",()=>{
+  const balance=Number($("accountBalance").value);
+  const riskPercent=Number($("riskPercent").value);
+  const entry=Number($("riskEntry").value);
+  const stop=Number($("riskStop").value);
+  const contract=Number($("contractSize").value);
 
-async function mt5SubmitReport(request, env) {
-  const device = await requireDevice(request, env);
-  const body = await readJsonBody(request);
+  const minLot=Number($("minLot").value)||0;
+  const maxLot=Number($("maxLot").value)||Infinity;
+  const step=Number($("lotStep").value)||0.01;
 
-  if (!body) {
-    return errorResponse("Invalid trade report.");
+  const output=$("riskResult");
+
+  if(!(
+    balance>0&&
+    riskPercent>0&&
+    riskPercent<=0.5&&
+    entry>0&&
+    stop>0&&
+    contract>0&&
+    step>0
+  )){
+    output.textContent=
+      "Enter valid values. Risk must be greater than 0 and no more than 0.5%.";
+    return;
   }
 
-  const db = requireDatabase(env);
+  const distance=Math.abs(entry-stop);
 
-  const commandId = body.commandId
-    ? String(body.commandId).slice(0, 80)
-    : null;
+  if(distance===0){
+    output.textContent=
+      "Entry and stop-loss cannot be the same price.";
+    return;
+  }
 
-  if (commandId) {
-    const command = await db.prepare(`
-      SELECT id, status, payload
-      FROM trade_commands
-      WHERE id = ?
-        AND user_uid = ?
-        AND device_id = ?
-      LIMIT 1
-    `).bind(
-      commandId,
-      device.user_uid,
-      device.id
-    ).first();
+  const riskMoney=balance*(riskPercent/100);
 
-    if (!command) {
-      return errorResponse(
-        "Trade command does not belong to this device.",
-        403
-      );
+  /*
+    This is a simplified estimate.
+    It is not a broker tick-value calculation.
+  */
+  const estimatedRiskPerLot=distance*contract;
+  const rawLots=riskMoney/estimatedRiskPerLot;
+
+  let validLot=
+    Math.floor(rawLots/step+1e-9)*step;
+
+  validLot=Math.min(validLot,maxLot);
+
+  validLot=Number(
+    validLot.toFixed(stepDecimals(step))
+  );
+
+  setText("riskAmount",`$${fmt(riskMoney)}`);
+  setText("riskDistance",fmt(distance));
+  setText("riskLots",fmt(rawLots,4));
+
+  const dailyLimitPercent=
+    num(latestRiskSettings?.daily_loss_limit_percent)??1.5;
+
+  setText(
+    "dailyLimit",
+    `$${fmt(balance*(dailyLimitPercent/100))}`
+  );
+
+  const direction=entry>stop?1:-1;
+
+  setText(
+    "riskTargets",
+    [1,2,3]
+      .map(multiplier=>
+        fmt(entry+direction*distance*multiplier)
+      )
+      .join(" / ")
+  );
+
+  if(validLot<minLot||validLot<=0){
+    setText("riskValidLot","Rejected");
+    setText("riskActual","—");
+
+    output.textContent=
+      `The minimum permitted lot may exceed your risk budget. `+
+      `Estimated risk at minimum lot: $${fmt(minLot*estimatedRiskPerLot)}. `+
+      `Do not force a position size above your risk limit.`;
+
+    return;
+  }
+
+  const actualRisk=validLot*estimatedRiskPerLot;
+
+  setText("riskValidLot",`${validLot} lots`);
+
+  setText(
+    "riskActual",
+    `$${fmt(actualRisk)} (${fmt(actualRisk/balance*100)}%)`
+  );
+
+  output.textContent=
+    "Simplified estimate only. This calculation excludes spread, commission, swaps, tick-value conversion and broker-specific rounding. Confirm the monetary risk using Exness contract specifications.";
+});
+
+$("useSignalBtn").addEventListener("click",()=>{
+  const analysis=latestAnalysis;
+
+  const entry=analysis?num(analysis.entry):null;
+  const stop=analysis?num(analysis.stopLoss):null;
+
+  if(
+    !analysis||
+    entry===null||
+    stop===null||
+    analysis.signal==="WAIT"
+  ){
+    $("riskResult").textContent=
+      "No BUY or SELL assessment with entry and stop references is available.";
+    return;
+  }
+
+  $("riskEntry").value=entry;
+  $("riskStop").value=stop;
+
+  $("riskResult").textContent=
+    "Analysis levels filled. Enter your balance and verified contract size to calculate an estimate.";
+});
+
+/* BACKEND RISK SETTINGS */
+async function loadRiskSettings(){
+  if(!currentUser)return;
+
+  try{
+    const result=await authenticatedRequest("/api/bot/settings");
+
+    if(!result.success){
+      throw new Error(result.error||"Unable to load risk settings.");
     }
+
+    const settings=result.settings||{};
+
+    latestRiskSettings=settings;
+
+    const risk=num(settings.risk_percent)??0.25;
+    const daily=num(settings.daily_loss_limit_percent)??1.5;
+    const positions=num(settings.max_open_positions)??1;
+    const rr=num(settings.minimum_risk_reward)??1.5;
+    const automation=Number(settings.automation_enabled)===1;
+    const executionMode=String(settings.execution_mode||"DISABLED").toUpperCase();
+
+    setText("serverRiskPercent",`${risk}%`);
+    setText("serverDailyLimit",`${daily}%`);
+    setText("serverMaxPositions",String(positions));
+    setText("serverMinRR",`1:${rr}`);
+    setText("serverAutomationStatus",automation?"ENABLED":"DISABLED");
+    $("serverAutomationStatus").className=automation?"green":"red";
+    setText("serverExecutionMode",executionMode);
+    $("serverExecutionMode").className=automation&&executionMode==="DEMO"?"green":"red";
+
+    $("serverRiskInput").value=risk;
+    $("serverDailyInput").value=daily;
+    $("serverRRInput").value=rr;
+    $("serverMaxPositionsInput").value=String(Math.min(5,Math.max(1,positions)));
+    $("serverAutomationInput").value=automation?"1":"0";
+
+    $("riskPercent").value=risk;
+    scheduleAutomationCycle();
+
+  }catch(error){
+    console.error("Risk settings:",error);
+    $("riskSettingsMessage").textContent=
+      "Unable to load backend risk settings: "+error.message;
+  }
+}
+
+$("reloadRiskSettingsBtn").addEventListener("click",loadRiskSettings);
+
+// The Worker intentionally has no scheduled() trading loop. While this
+// authenticated dashboard is open, request one guarded automation cycle
+// every 15 seconds when the saved setting is explicitly enabled.
+function scheduleAutomationCycle(){
+  if(automationTimer)clearInterval(automationTimer);
+  automationTimer=null;
+
+  if(!currentUser||Number(latestRiskSettings?.automation_enabled)!==1)return;
+
+  automationTimer=setInterval(async()=>{
+    if(document.hidden||automationCycleBusy||!currentUser)return;
+    automationCycleBusy=true;
+    try{
+      const result=await authenticatedRequest("/api/automation/run",{method:"POST"});
+      if(!result.success&&result.reason){
+        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
+      }else if(result.reason){
+        $("riskSettingsMessage").textContent="Automation check: "+result.reason;
+      }
+    }catch(error){
+      console.error("Automation cycle:",error);
+      $("riskSettingsMessage").textContent="Automation cycle request failed: "+error.message;
+    }finally{
+      automationCycleBusy=false;
+    }
+  },15000);
+}
+
+$("saveRiskSettingsBtn").addEventListener("click",async()=>{
+  const button=$("saveRiskSettingsBtn");
+
+  button.disabled=true;
+
+  try{
+    const risk=Number($("serverRiskInput").value);
+    const daily=Number($("serverDailyInput").value);
+    const rr=Number($("serverRRInput").value);
+    const positions=Number($("serverMaxPositionsInput").value);
+    const automation=Number($("serverAutomationInput").value)===1;
+
+    if(!Number.isInteger(positions)||positions<1||positions>5){
+      throw new Error("Maximum open positions must be between 1 and 5.");
+    }
+
+    if(!(risk>0&&risk<=0.5)){
+      throw new Error("Risk per trade must be greater than 0 and no more than 0.5%.");
+    }
+
+    if(!(daily>0&&daily<=2)){
+      throw new Error("Daily loss limit must be greater than 0 and no more than 2%.");
+    }
+
+    if(!(rr>=1.5&&rr<=10)){
+      throw new Error("Minimum risk/reward must be between 1.5 and 10.");
+    }
+
+    const result=await authenticatedRequest("/api/bot/settings",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        risk_percent:risk,
+        daily_loss_limit_percent:daily,
+        max_open_positions:positions,
+        minimum_risk_reward:rr,
+        automation_enabled:automation?1:0
+      })
+    });
+
+    if(!result.success){
+      throw new Error(result.error||"Settings were not saved.");
+    }
+
+    $("riskSettingsMessage").textContent=automation
+      ? "Settings saved. DEMO automation is enabled in the Worker. Ensure the EA is attached to XAUUSDm on your Exness DEMO account and EnableAutomatedExecution=true. Keep this dashboard open."
+      : "Settings saved. Automation is disabled; no new automated trades will be requested.";
+
+    await loadRiskSettings();
+    scheduleAutomationCycle();
+
+  }catch(error){
+    $("riskSettingsMessage").textContent=
+      "Could not save settings: "+error.message;
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* D1 ANALYSIS HISTORY */
+async function loadHistory(){
+  if(!currentUser)return;
+
+  $("historyBody").innerHTML=
+    '<tr><td colspan="7" class="empty">Loading D1 analysis history...</td></tr>';
+
+  try{
+    /*
+      Analysis history is retrieved from the existing Worker D1 database.
+      No Firestore analysis collection is used.
+    */
+    const result=await authenticatedRequest(
+      "/api/analysis/history?limit=50"
+    );
+
+    if(!result.success){
+      throw new Error(result.error||"History request failed.");
+    }
+
+    const history=Array.isArray(result.history)
+      ?result.history
+      :[];
+
+    historyRows=[];
+
+    if(history.length===0){
+      $("historyBody").innerHTML=
+        '<tr><td colspan="7" class="empty">No saved analyses yet. Run a Gold analysis first.</td></tr>';
+      return;
+    }
+
+    $("historyBody").innerHTML="";
+
+    history.forEach(item=>{
+      const analysis=item.analysis||{};
+
+      const dateValue=item.createdAt;
+      const date=new Date(dateValue);
+
+      const dateText=Number.isNaN(date.getTime())
+        ?"Date unavailable"
+        :date.toLocaleString();
+
+      const signal=
+        item.signal||
+        analysis.signal||
+        analysis.action||
+        "—";
+
+      const timeframe=
+        item.timeframe||
+        analysis.timeframe||
+        "—";
+
+      const entry=
+        analysis.entry??
+        analysis.entryPrice;
+
+      const stopLoss=
+        analysis.stopLoss??
+        analysis.stop_loss;
+
+      const tp1=
+        analysis.takeProfit1??
+        analysis.tp1;
+
+      const confidence=
+        analysis.confidence??
+        analysis.dataQualityScore;
+
+      const values=[
+        dateText,
+        timeframe,
+        signal,
+        fmt(entry),
+        fmt(stopLoss),
+        fmt(tp1),
+        confidence!==undefined&&confidence!==null
+          ?String(confidence)
+          :"—"
+      ];
+
+      historyRows.push(values);
+
+      const row=document.createElement("tr");
+
+      values.forEach((value,index)=>{
+        const cell=document.createElement("td");
+
+        cell.textContent=value;
+
+        if(index===2){
+          cell.className=
+            value==="BUY"
+              ?"green"
+              :value==="SELL"
+                ?"red"
+                :"";
+        }
+
+        row.appendChild(cell);
+      });
+
+      $("historyBody").appendChild(row);
+    });
+
+  }catch(error){
+    console.error("History request:",error);
+
+    $("historyBody").innerHTML=
+      `<tr><td colspan="7" class="empty">Unable to load D1 history: ${escapeHTML(error.message)}</td></tr>`;
+  }
+}
+
+$("reloadHistoryBtn").addEventListener("click",loadHistory);
+
+/* EXPORT HISTORY */
+$("exportCsvBtn").addEventListener("click",()=>{
+  if(!historyRows.length){
+    message("No history to export yet.","error-notice");
+    return;
   }
 
-  const direction = String(body.direction || "").toUpperCase();
-
-  if (!["BUY", "SELL"].includes(direction)) {
-    return errorResponse("Invalid trade direction.");
-  }
-
-  const eventType = String(
-    body.eventType || "COMMAND_REPORT"
-  ).toUpperCase();
-
-  const rawStatus = String(body.status || "").toUpperCase();
-
-  const allowedStatuses = [
-    "OPEN",
-    "PLACED",
-    "EXECUTED",
-    "CLOSED",
-    "PARTIAL_CLOSED",
-    "FAILED",
-    "CANCELLED"
+  const headers=[
+    "Date",
+    "Timeframe",
+    "Signal",
+    "Entry",
+    "Stop loss",
+    "TP1",
+    "Confidence"
   ];
 
-  if (!allowedStatuses.includes(rawStatus)) {
-    return errorResponse("Invalid trade report status.");
-  }
+  const csv=[headers,...historyRows]
+    .map(row=>
+      row.map(value=>
+        `"${String(value).replace(/"/g,'""')}"`
+      ).join(",")
+    )
+    .join("\n");
 
-  const allowedEvents = [
-    "COMMAND_REPORT",
-    "POSITION_SNAPSHOT",
-    "DEAL_EXIT"
-  ];
-
-  if (!allowedEvents.includes(eventType)) {
-    return errorResponse("Unsupported trade report event type.");
-  }
-
-  const volume = number(body.volume);
-  const entryPrice = number(body.entryPrice);
-  const stopLoss = number(body.stopLoss);
-  const takeProfit = number(body.takeProfit);
-  const exitPrice = number(body.exitPrice);
-  const profit = number(body.profit);
-
-  if (
-    (volume !== null && volume < 0) ||
-    (entryPrice !== null && entryPrice <= 0) ||
-    (stopLoss !== null && stopLoss < 0) ||
-    (takeProfit !== null && takeProfit < 0) ||
-    (exitPrice !== null && exitPrice < 0) ||
-    (profit !== null && !Number.isFinite(profit))
-  ) {
-    return errorResponse(
-      "Trade report contains invalid numeric values."
-    );
-  }
-
-  // Position snapshots and deal-exit events must identify the
-  // MT5 position. This prevents unrelated positions from being
-  // merged into the same database record.
-  const brokerTicket = String(
-    body.brokerTicket || ""
-  ).trim().slice(0, 80) || null;
-
-  const positionId = String(
-    body.positionId || ""
-  ).trim().slice(0, 80) || null;
-
-  if (
-    (eventType === "POSITION_SNAPSHOT" ||
-      eventType === "DEAL_EXIT") &&
-    !brokerTicket &&
-    !positionId
-  ) {
-    return errorResponse(
-      "Position reports require brokerTicket or positionId."
-    );
-  }
-
-  // A partial exit means the position is still open. Store it as
-  // PARTIAL_CLOSED so the dashboard can distinguish it while the
-  // risk engine continues counting it as an open position.
-  const storedStatus = rawStatus;
-
-  const reportJson = {
-    ...body,
-    eventType,
-    positionId,
-    brokerTicket,
-    receivedAt: isoNow()
-  };
-
-  // Locate the existing row by this device's broker ticket first.
-  // If no ticket is supplied, fall back to positionId in report_json.
-  let existing = null;
-
-  if (brokerTicket) {
-    existing = await db.prepare(`
-      SELECT id
-      FROM trade_reports
-      WHERE user_uid = ?
-        AND device_id = ?
-        AND broker_ticket = ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `).bind(
-      device.user_uid,
-      device.id,
-      brokerTicket
-    ).first();
-  }
-
-  if (!existing && positionId) {
-    const rows = await db.prepare(`
-      SELECT id, report_json
-      FROM trade_reports
-      WHERE user_uid = ?
-        AND device_id = ?
-      ORDER BY created_at DESC
-      LIMIT 200
-    `).bind(
-      device.user_uid,
-      device.id
-    ).all();
-
-    for (const row of rows.results || []) {
-      try {
-        const saved = JSON.parse(row.report_json || "{}");
-        if (String(saved.positionId || "") === positionId) {
-          existing = { id: row.id };
-          break;
-        }
-      } catch {
-        // Ignore malformed historical JSON and continue searching.
-      }
-    }
-  }
-
-  if (existing) {
-    await db.prepare(`
-      UPDATE trade_reports
-      SET
-        command_id = COALESCE(?, command_id),
-        broker_ticket = COALESCE(?, broker_ticket),
-        symbol = ?,
-        direction = ?,
-        volume = COALESCE(?, volume),
-        entry_price = COALESCE(?, entry_price),
-        stop_loss = COALESCE(?, stop_loss),
-        take_profit = COALESCE(?, take_profit),
-        exit_price = COALESCE(?, exit_price),
-        profit = COALESCE(?, profit),
-        status = ?,
-        report_json = ?,
-        created_at = ?
-      WHERE id = ?
-        AND user_uid = ?
-        AND device_id = ?
-    `).bind(
-      commandId,
-      brokerTicket,
-      SYMBOL,
-      direction,
-      volume,
-      entryPrice,
-      stopLoss,
-      takeProfit,
-      exitPrice,
-      profit,
-      storedStatus,
-      JSON.stringify(reportJson),
-      isoNow(),
-      existing.id,
-      device.user_uid,
-      device.id
-    ).run();
-
-    return json({
-      success: true,
-      saved: true,
-      updated: true,
-      reportId: existing.id,
-      eventType,
-      status: storedStatus
-    });
-  }
-
-  const reportId = randomHex(16);
-
-  await db.prepare(`
-    INSERT INTO trade_reports (
-      id,
-      user_uid,
-      device_id,
-      command_id,
-      broker_ticket,
-      symbol,
-      direction,
-      volume,
-      entry_price,
-      stop_loss,
-      take_profit,
-      exit_price,
-      profit,
-      status,
-      report_json,
-      created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    reportId,
-    device.user_uid,
-    device.id,
-    commandId,
-    brokerTicket,
-    SYMBOL,
-    direction,
-    volume,
-    entryPrice,
-    stopLoss,
-    takeProfit,
-    exitPrice,
-    profit,
-    storedStatus,
-    JSON.stringify(reportJson),
-    isoNow()
-  ).run();
-
-  return json({
-    success: true,
-    saved: true,
-    updated: false,
-    reportId,
-    eventType,
-    status: storedStatus
-  });
-}
-
-// ------------------------------------------------------------
-// BOT SETTINGS
-// ------------------------------------------------------------
-
-async function getSettingsRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-  const settings = await getBotSettings(db, user.uid);
-
-  return json({
-    success: true,
-    settings
-  });
-}
-
-async function updateSettingsRoute(request, env) {
-  const user = await requireUser(request);
-  const body = await readJsonBody(request);
-
-  if (!body) {
-    return errorResponse("Invalid settings payload.");
-  }
-
-  const db = requireDatabase(env);
-
-  const riskPercent = number(
-    body.risk_percent,
-    DEFAULT_SETTINGS.risk_percent
+  const url=URL.createObjectURL(
+    new Blob([csv],{type:"text/csv"})
   );
 
-  const dailyLossLimit = number(
-    body.daily_loss_limit_percent,
-    DEFAULT_SETTINGS.daily_loss_limit_percent
-  );
+  const link=document.createElement("a");
 
-  const maxPositions = number(
-    body.max_open_positions,
-    DEFAULT_SETTINGS.max_open_positions
-  );
+  link.href=url;
+  link.download="mentor_forexbot_analysis_history.csv";
+  link.click();
 
-  const minimumRR = number(
-    body.minimum_risk_reward,
-    DEFAULT_SETTINGS.minimum_risk_reward
-  );
+  URL.revokeObjectURL(url);
+});
 
-  if (
-    riskPercent < 0.01 ||
-    riskPercent > MAX_RISK_PERCENT
-  ) {
-    return errorResponse(
-      `Risk must be between 0.01% and ${MAX_RISK_PERCENT}%.`
-    );
+/* BACKEND URL SETTINGS */
+$("saveApiBtn").addEventListener("click",()=>{
+  const value=$("apiBase").value.trim().replace(/\/+$/,"");
+
+  if(!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(value)){
+    $("apiTestResult").textContent=
+      "Enter a valid HTTPS Worker URL.";
+    return;
   }
 
-  if (
-    dailyLossLimit < 0.1 ||
-    dailyLossLimit > MAX_DAILY_LOSS_PERCENT
-  ) {
-    return errorResponse(
-      `Daily loss limit must be between 0.1% and ${MAX_DAILY_LOSS_PERCENT}%.`
-    );
+  apiBase=value;
+
+  store.set("mentor_api_base",apiBase);
+
+  $("apiTestResult").textContent=
+    "Backend URL saved in this browser.";
+});
+
+$("testApiBtn").addEventListener("click",async()=>{
+  $("apiTestResult").textContent=
+    "Testing Worker health...";
+
+  try{
+    const health=await loadHealth();
+
+    $("apiTestResult").textContent=
+      `Worker online · Project: ${health.project} · D1: ${health.d1Configured?"Configured":"Not configured"} · Gemini: ${health.aiConfigured?"Configured":"Not configured"} · Execution: Disabled`;
+
+  }catch(error){
+    $("apiTestResult").textContent=
+      "Connection test failed: "+error.message;
+
+    setConnection(false,"Backend unavailable");
   }
+});
 
-  if (
-    !Number.isInteger(maxPositions) ||
-    maxPositions < 1 ||
-    maxPositions > MAX_OPEN_POSITIONS
-  ) {
-    return errorResponse(
-      `Maximum open positions must be between 1 and ${MAX_OPEN_POSITIONS}.`
-    );
-  }
+/* MT5 DEVICE STATUS */
+function showMT5Message(text,success=false){
+  const element=$("mt5Message");
 
-  if (minimumRR < 1.5 || minimumRR > 5) {
-    return errorResponse(
-      "Minimum risk-to-reward must be between 1.5 and 5."
-    );
-  }
-
-  const automationEnabled =
-    body.automation_enabled === true ||
-    number(body.automation_enabled, 0) === 1
-      ? 1
-      : 0;
-
-  const executionMode = automationEnabled ? "DEMO" : "DISABLED";
-
-  // Automation can be enabled as a setting, but a trade is only
-  // created when a paired DEMO device passes all execution checks.
-  await db.prepare(`
-    INSERT INTO bot_settings (
-      user_uid,
-      automation_enabled,
-      execution_mode,
-      risk_percent,
-      daily_loss_limit_percent,
-      max_open_positions,
-      minimum_risk_reward,
-      updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(user_uid)
-    DO UPDATE SET
-      automation_enabled = excluded.automation_enabled,
-      execution_mode = excluded.execution_mode,
-      risk_percent = excluded.risk_percent,
-      daily_loss_limit_percent = excluded.daily_loss_limit_percent,
-      max_open_positions = excluded.max_open_positions,
-      minimum_risk_reward = excluded.minimum_risk_reward,
-      updated_at = CURRENT_TIMESTAMP
-  `).bind(
-    user.uid,
-    automationEnabled,
-    executionMode,
-    riskPercent,
-    dailyLossLimit,
-    maxPositions,
-    minimumRR
-  ).run();
-
-  return json({
-    success: true,
-    settings: {
-      automation_enabled: automationEnabled,
-      execution_mode: executionMode,
-      risk_percent: riskPercent,
-      daily_loss_limit_percent: dailyLossLimit,
-      max_open_positions: maxPositions,
-      minimum_risk_reward: minimumRR
-    }
-  });
+  element.textContent=text;
+  element.className=success?"help green":"help red";
 }
 
-// ------------------------------------------------------------
-// DEVICES
-// ------------------------------------------------------------
+function setMT5Status(text,online=false){
+  const element=$("mt5Status");
 
-async function listDevicesRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  const result = await db.prepare(`
-    SELECT
-      id,
-      device_name,
-      broker,
-      symbol,
-      status,
-      last_seen,
-      paired_at,
-      account_trade_mode,
-      account_currency,
-      account_balance,
-      account_equity,
-      quote_bid,
-      quote_ask,
-      quote_time,
-      symbol_trade_allowed
-    FROM bot_devices
-    WHERE user_uid = ?
-    ORDER BY created_at DESC
-  `).bind(user.uid).all();
-
-  return json({
-    success: true,
-    devices: (result.results || []).map(device => ({
-      ...device,
-      connection: getBrokerConnectionStatus(device)
-    }))
-  });
+  element.textContent=text;
+  element.className=online?"chip on":"chip";
 }
 
-// ------------------------------------------------------------
-// ANALYSIS AND HISTORY
-// ------------------------------------------------------------
+/* MT5 DEVICE LIST */
+async function loadMT5Devices(){
+  if(!currentUser)return;
 
-async function saveAnalysisHistory(db, userUid, analysis) {
-  const id = randomHex(16);
+  const container=$("mt5Devices");
 
-  await db.prepare(`
-    INSERT INTO analysis_history (
-      id,
-      user_uid,
-      symbol,
-      timeframe,
-      range,
-      signal,
-      trend,
-      analysis_json,
-      created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    id,
-    userUid,
-    SYMBOL,
-    analysis.timeframe || "multi-timeframe",
-    analysis.range || "2d",
-    analysis.signal || "WAIT",
-    analysis.trend || "UNKNOWN",
-    JSON.stringify(analysis),
-    isoNow()
-  ).run();
+  container.textContent="Loading registered MT5 devices...";
 
-  return id;
-}
+  try{
+    // Refresh authenticated diagnostics before showing device connection state.
+    await loadDiagnostics();
 
-async function getAnalysisHistory(db, userUid) {
-  const result = await db.prepare(`
-    SELECT
-      id,
-      symbol,
-      timeframe,
-      range,
-      signal,
-      trend,
-      analysis_json,
-      created_at
-    FROM analysis_history
-    WHERE user_uid = ?
-    ORDER BY created_at DESC
-    LIMIT ?
-  `).bind(userUid, MAX_HISTORY_ITEMS).all();
+    const result=await authenticatedRequest(
+      "/api/mt5/devices"
+    );
 
-  return (result.results || []).map(row => {
-    let analysis = {};
-
-    try {
-      analysis = JSON.parse(row.analysis_json);
-    } catch {
-      analysis = {};
+    if(!result.success){
+      throw new Error(result.error||"Device-list request failed.");
     }
 
-    return {
-      id: row.id,
-      symbol: row.symbol,
-      timeframe: row.timeframe,
-      range: row.range,
-      signal: row.signal,
-      trend: row.trend,
-      createdAt: row.created_at,
-      analysis
-    };
-  });
-}
+    const devices=Array.isArray(result.devices)
+      ?result.devices
+      :[];
 
-async function analyzeRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
+    if(devices.length===0){
+      container.innerHTML=
+        '<p class="help">No registered MT5 device records were returned.</p>';
 
-  const device = await getLatestDevice(db, user.uid);
-
-  if (!device) {
-    return errorResponse("No paired MT5 device found.", 404);
-  }
-
-  const marketData = {};
-
-  for (const timeframe of STRATEGY_TIMEFRAMES) {
-    marketData[timeframe] = await getBrokerMarketData(
-      db,
-      device,
-      timeframe,
-      500
-    );
-  }
-
-  const candidate = buildTechnicalCandidate(marketData);
-
-  const primaryIndicators = marketData["15m"]?.indicators || {};
-  const candidateEntry = number(candidate.entryReference);
-  const candidateStop = number(candidate.stopLoss);
-  const candidateTarget = number(candidate.takeProfit);
-  const calculatedRiskReward =
-    candidateEntry !== null && candidateStop !== null && candidateTarget !== null &&
-    Math.abs(candidateEntry - candidateStop) > 0
-      ? Math.abs(candidateTarget - candidateEntry) / Math.abs(candidateEntry - candidateStop)
-      : null;
-
-  const result = {
-    success: true,
-    symbol: SYMBOL,
-    timeframe: "15m",
-    signal: candidate.signal,
-    trend: primaryIndicators.valid ? primaryIndicators.trend : "UNKNOWN",
-    reason: candidate.reason,
-    // Flat aliases keep older dashboard clients compatible.
-    entry: candidateEntry,
-    stopLoss: candidateStop,
-    takeProfit1: candidateTarget,
-    takeProfit2: null,
-    riskReward: calculatedRiskReward === null ? null : round(calculatedRiskReward, 2),
-    indicators: primaryIndicators,
-    candidate,
-    marketData: Object.fromEntries(
-      Object.entries(marketData).map(([timeframe, item]) => [
-        timeframe,
-        {
-          valid: item.indicators.valid,
-          indicators: item.indicators
-        }
-      ])
-    ),
-    executionAllowed: false,
-    executionMode: "DEMO_ONLY",
-    strategyVersion: STRATEGY_VERSION
-  };
-
-  await saveAnalysisHistory(db, user.uid, result);
-
-  return json(result);
-}
-
-async function historyRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  return json({
-    success: true,
-    history: await getAnalysisHistory(db, user.uid)
-  });
-}
-
-// ------------------------------------------------------------
-// AUTOMATION CYCLE ROUTE
-// The dashboard or a scheduled trigger may invoke this route.
-// A paired device is required.
-// ------------------------------------------------------------
-
-async function automationCycleRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  const device = await getLatestDevice(db, user.uid);
-
-  if (!device) {
-    return errorResponse("No paired MT5 device found.", 404);
-  }
-
-  const result = await runAutomatedTradingCycle(
-    env,
-    user.uid,
-    device
-  );
-
-  return json(result);
-}
-
-// ------------------------------------------------------------
-// CHART DATA ROUTE
-// ------------------------------------------------------------
-
-async function chartRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  const url = new URL(request.url);
-  const timeframe = normalizeTimeframe(
-    url.searchParams.get("interval") ||
-    url.searchParams.get("timeframe") ||
-    "15m"
-  );
-
-  const range = normalizeRange(
-    url.searchParams.get("range") || "2d"
-  );
-
-  if (!timeframe) {
-    return errorResponse("Unsupported chart timeframe.");
-  }
-
-  const device = await getLatestDevice(db, user.uid);
-
-  if (!device) {
-    return errorResponse("No paired MT5 device found.", 404);
-  }
-
-  const candles = await getLatestBrokerCandles(
-    db,
-    device,
-    timeframe,
-    chartLimitFor(timeframe, range)
-  );
-
-  return json({
-    success: true,
-    symbol: SYMBOL,
-    timeframe,
-    range,
-    source: "EXNESS_MT5",
-    candles
-  });
-}
-
-// ------------------------------------------------------------
-// DIAGNOSTICS
-// ------------------------------------------------------------
-
-async function diagnosticsRoute(request, env) {
-  const user = await requireUser(request);
-  const db = requireDatabase(env);
-
-  const device = await getLatestDevice(db, user.uid);
-  const settings = await getBotSettings(db, user.uid);
-
-  const candleStatus = {};
-
-  if (device) {
-    for (const timeframe of Object.keys(TIMEFRAMES)) {
-      const candles = await getLatestBrokerCandles(
-        db,
-        device,
-        timeframe,
-        100
+      showMT5Message(
+        "No registered device record was returned."
       );
 
-      candleStatus[timeframe] = {
-        count: candles.length,
-        latestTime: candles.at(-1)?.time || null,
-        valid: validateClosedCandles(candles, timeframe).valid
-      };
-    }
-  }
-
-  return json({
-    success: true,
-    checks: {
-      firebase: true,
-      database: Boolean(env.BOT_DB),
-      geminiConfigured: Boolean(env.GEMINI_API_KEY),
-      devicePaired: Boolean(device),
-      broker: device
-        ? getBrokerConnectionStatus(device)
-        : null,
-      accountDemo: device
-        ? validateDemoAccount(device)
-        : false,
-      candles: candleStatus,
-      automationEnabled:
-        number(settings.automation_enabled, 0) === 1,
-      executionMode: settings.execution_mode || "DISABLED",
-      realAccountExecution: false,
-      strategyVersion: STRATEGY_VERSION
-    }
-  });
-}
-
-// ------------------------------------------------------------
-// OPTIONAL SPOT ENDPOINT
-// Informational only. NEVER used for trade decisions.
-// ------------------------------------------------------------
-
-function extractSpotPrice(payload) {
-  const priceKeys = ["price", "spot", "spot_price", "gold_price", "value", "rate"];
-  const queue = [payload];
-  const seen = new Set();
-  let visited = 0;
-
-  while (queue.length && visited < 100) {
-    const item = queue.shift();
-    visited++;
-    if (item === null || item === undefined) continue;
-    if (typeof item === "number" && Number.isFinite(item) && item > 0) return item;
-    if (typeof item !== "object" || seen.has(item)) continue;
-    seen.add(item);
-
-    for (const key of priceKeys) {
-      const value = item[key];
-      const parsed = typeof value === "number" ? value : Number(value);
-      if (value !== null && value !== undefined && value !== "" &&
-          Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-    for (const value of Object.values(item)) {
-      if (value && typeof value === "object") queue.push(value);
-    }
-  }
-  return null;
-}
-
-async function spotRoute() {
-  try {
-    const data = await fetchJSON(SPOT_URL, {}, 10000);
-    const price = extractSpotPrice(data);
-
-    if (price === null) {
-      return errorResponse("XAUS provider responded but no valid USD/oz spot price was found.", 502);
+      return;
     }
 
-    return json({
-      success: true,
-      source: "XAUS_INFORMATIONAL_ONLY",
-      price,
-      timestamp: data?.timestamp || data?.updatedAt || data?.updated_at || null,
-      stale: Boolean(data?.stale),
-      data
+    container.innerHTML="";
+
+    const broker=latestBrokerDetails||{};
+
+    devices.forEach(device=>{
+      const card=document.createElement("div");
+      card.className="device-card";
+
+      const name=document.createElement("strong");
+      name.textContent=
+        device.device_name||
+        device.deviceName||
+        "MT5 Desktop";
+
+      const deviceId=document.createElement("p");
+      deviceId.className="help";
+      deviceId.textContent=
+        "Device ID: "+(device.device_id||device.deviceId||"Not supplied");
+
+      const isCurrentDevice=
+        (device.device_id||device.deviceId)===(broker.deviceId||broker.device_id);
+
+      const connected=
+        isCurrentDevice&&
+        broker.brokerConnection===true&&
+        broker.heartbeatFresh===true&&
+        broker.quoteFresh===true;
+
+      const status=document.createElement("div");
+      status.className=
+        "device-status "+(connected?"online":"offline");
+
+      status.textContent=connected
+        ?"Connected · fresh broker telemetry"
+        :"Registered · connection not confirmed";
+
+      const details=document.createElement("p");
+      details.className="help";
+
+      details.textContent=
+        `Broker: ${device.broker||"Exness"} · Symbol: ${device.symbol||"XAUUSDm"}`;
+
+      const account=document.createElement("p");
+      account.className="help";
+
+      account.textContent=
+        isCurrentDevice
+          ?`Account mode: ${broker.accountTradeMode||"Unknown"}`
+          :"Account mode: Not confirmed by current authenticated diagnostics";
+
+      card.append(
+        name,
+        status,
+        deviceId,
+        details,
+        account
+      );
+
+      container.appendChild(card);
     });
-  } catch (error) {
-    return errorResponse(
-      `Spot data unavailable: ${error.message}`,
-      502
+
+    showMT5Message(
+      "Device records loaded. The dashboard uses Worker health telemetry to verify the active broker connection.",
+      true
+    );
+
+  }catch(error){
+    console.error("MT5 device-list error:",error);
+
+    container.textContent=
+      "Unable to load devices: "+error.message;
+
+    showMT5Message(
+      "Device request failed: "+error.message
     );
   }
 }
 
-// ------------------------------------------------------------
-// MAIN ROUTER
-// ------------------------------------------------------------
+/* PAIR A NEW DEVICE */
+async function generateMT5PairCode(){
+  const button=$("generatePairBtn");
 
-async function handleRequest(request, env) {
-  if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: CORS_HEADERS
-    });
+  if(
+    latestBrokerDetails?.brokerConnection===true&&
+    latestBrokerDetails?.heartbeatFresh===true
+  ){
+    showMT5Message(
+      "Your existing MT5 device is already connected. You do not need another pairing code."
+    );
+    return;
   }
 
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, "") || "/";
-  const method = request.method.toUpperCase();
+  const confirmed=confirm(
+    "Generate a pairing code for a NEW MT5 device? Do not do this if you only want to refresh your existing device."
+  );
 
-  try {
-    if (method === "GET" && path === "/") {
-      return json({
-        success: true,
-        name: "MentorForexBot",
-        version: STRATEGY_VERSION,
-        status: "online",
-        symbol: SYMBOL,
-        executionPolicy: "DEMO_ONLY",
-        realExecution: false
-      });
-    }
+  if(!confirmed)return;
 
-    if (method === "GET" && path === "/api/health") {
-      return json({
-        success: true,
-        status: "healthy",
-        database: Boolean(env.BOT_DB),
-        geminiConfigured: Boolean(env.GEMINI_API_KEY),
-        strategyVersion: STRATEGY_VERSION,
-        executionPolicy: "DEMO_ONLY",
-        timestamp: isoNow()
-      });
-    }
+  button.disabled=true;
 
-    if (method === "GET" && path === "/api/spot") {
-      return spotRoute();
-    }
+  showMT5Message("Requesting a new one-time pairing code...");
 
-    if (method === "POST" && path === "/api/mt5/pair-code") {
-      return createPairCode(request, env);
-    }
-
-    if (method === "POST" && path === "/api/mt5/pair") {
-      return mt5Pair(request, env);
-    }
-
-    if (method === "POST" && path === "/api/mt5/heartbeat") {
-      return mt5Heartbeat(request, env);
-    }
-
-    if (method === "POST" && path === "/api/mt5/candles") {
-      return mt5UploadCandles(request, env);
-    }
-
-    if (method === "GET" && path === "/api/mt5/commands") {
-      return mt5GetCommands(request, env);
-    }
-
-    if (method === "POST" && path === "/api/mt5/commands/ack") {
-      return mt5AcknowledgeCommand(request, env);
-    }
-
-    if (method === "POST" && path === "/api/mt5/reports") {
-      return mt5SubmitReport(request, env);
-    }
-
-    if (method === "GET" && path === "/api/mt5/devices") {
-      return listDevicesRoute(request, env);
-    }
-
-    if (method === "GET" && path === "/api/bot/settings") {
-      return getSettingsRoute(request, env);
-    }
-
-    if (method === "POST" && path === "/api/bot/settings") {
-      return updateSettingsRoute(request, env);
-    }
-
-    if (method === "GET" && path === "/api/diagnostics") {
-      return diagnosticsRoute(request, env);
-    }
-
-    if (method === "GET" && path === "/api/candles") {
-      return chartRoute(request, env);
-    }
-
-    // Support both methods for compatibility with existing dashboard
-    // clients. GET accepts interval/range query parameters; analysis
-    // continues to use the latest validated broker candles from MT5.
-    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
-      return analyzeRoute(request, env);
-    }
-
-    if (method === "GET" && path === "/api/analysis/history") {
-      return historyRoute(request, env);
-    }
-
-    if (method === "POST" && path === "/api/automation/run") {
-      return automationCycleRoute(request, env);
-    }
-
-    return errorResponse("Endpoint not found.", 404);
-
-  } catch (error) {
-    const message = String(error?.message || error);
-
-    if (message.startsWith("AUTH:")) {
-      return errorResponse(message.slice(5), 401);
-    }
-
-    if (message.startsWith("DEVICE:")) {
-      return errorResponse(message.slice(7), 401);
-    }
-
-    return errorResponse(
-      message || "Internal server error.",
-      500
+  try{
+    const result=await authenticatedRequest(
+      "/api/mt5/pair-code",
+      {
+        method:"POST",
+        headers:{
+          "Content-Type":"application/json"
+        },
+        body:JSON.stringify({})
+      }
     );
+
+    if(!result.success||!result.pairingCode){
+      throw new Error(
+        result.error||"The Worker did not return a pairing code."
+      );
+    }
+
+    $("pairingCodeDisplay").value=result.pairingCode;
+    $("pairCodeArea").style.display="block";
+
+    let expiryText="Approximately 10 minutes";
+
+    if(result.expiresAt){
+      const expiryDate=new Date(result.expiresAt);
+
+      if(!Number.isNaN(expiryDate.getTime())){
+        expiryText=expiryDate.toLocaleString();
+      }
+    }
+
+    setText("pairExpiry","Code expires: "+expiryText);
+
+    showMT5Message(
+      "New-device pairing code generated. Keep it private.",
+      true
+    );
+
+  }catch(error){
+    console.error("Pairing-code error:",error);
+
+    showMT5Message(
+      "Could not generate pairing code: "+error.message
+    );
+
+  }finally{
+    button.disabled=false;
   }
 }
 
-// ------------------------------------------------------------
-// CLOUDFLARE WORKER ENTRY POINT
-// ------------------------------------------------------------
+$("generatePairBtn").addEventListener(
+  "click",
+  generateMT5PairCode
+);
 
-export default {
-  async fetch(request, env, ctx) {
-    return handleRequest(request, env);
-  },
-
-  async scheduled(event, env, ctx) {
-    // Scheduled automation is intentionally not enabled here.
-    // A separate scheduler must be designed with per-user
-    // locking and account-state checks before using this hook.
-    // The dashboard can currently invoke /api/automation/run.
+$("refreshDevicesBtn").addEventListener(
+  "click",
+  async()=>{
+    await loadMT5Devices();
   }
-};
+);
 
-// ============================================================
-// END OF WORKER.JS — VERSION 1.73
-// ============================================================
+$("copyPairCodeBtn").addEventListener("click",async()=>{
+  const code=$("pairingCodeDisplay").value;
+
+  if(!code){
+    showMT5Message("There is no pairing code to copy.");
+    return;
+  }
+
+  try{
+    await navigator.clipboard.writeText(code);
+
+    showMT5Message(
+      "Pairing code copied. Keep it private.",
+      true
+    );
+
+  }catch{
+    $("pairingCodeDisplay").select();
+
+    showMT5Message(
+      "Automatic copying was blocked. The code is selected; copy it manually."
+    );
+  }
+});
+
+/* MAIN REFRESH BUTTON */
+$("refreshBtn").addEventListener("click",async()=>{
+  const button=$("refreshBtn");
+
+  button.disabled=true;
+
+  try{
+    await refreshMarket();
+
+    if(latestCandles.length){
+      await runAnalysis();
+    }
+
+    await loadMT5Devices();
+
+    message(
+      "Worker health, market data and analysis refresh completed.",
+      "success-notice"
+    );
+
+  }catch(error){
+    message(error.message,"error-notice");
+
+  }finally{
+    button.disabled=false;
+  }
+});
+
+</script>
+</body>
+</html>
