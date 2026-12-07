@@ -1,7 +1,7 @@
 
 // ============================================================
 // MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// VERSION 1.72 — v1.71 EA POSITION REPORTING SUPPORT
+// VERSION 1.73 — DASHBOARD ANALYSIS AND SPOT RESPONSE COMPATIBILITY
 // PART 1 OF 3
 // Core configuration, authentication, D1 access, MT5 data,
 // technical indicators and market-data validation.
@@ -3154,14 +3154,30 @@ async function analyzeRoute(request, env) {
 
   const candidate = buildTechnicalCandidate(marketData);
 
+  const primaryIndicators = marketData["15m"]?.indicators || {};
+  const candidateEntry = number(candidate.entryReference);
+  const candidateStop = number(candidate.stopLoss);
+  const candidateTarget = number(candidate.takeProfit);
+  const calculatedRiskReward =
+    candidateEntry !== null && candidateStop !== null && candidateTarget !== null &&
+    Math.abs(candidateEntry - candidateStop) > 0
+      ? Math.abs(candidateTarget - candidateEntry) / Math.abs(candidateEntry - candidateStop)
+      : null;
+
   const result = {
     success: true,
     symbol: SYMBOL,
+    timeframe: "15m",
     signal: candidate.signal,
-    trend: candidate.timeframeSummary
-      ? candidate.timeframeSummary["15m"].trend
-      : "UNKNOWN",
+    trend: primaryIndicators.valid ? primaryIndicators.trend : "UNKNOWN",
     reason: candidate.reason,
+    // Flat aliases keep older dashboard clients compatible.
+    entry: candidateEntry,
+    stopLoss: candidateStop,
+    takeProfit1: candidateTarget,
+    takeProfit2: null,
+    riskReward: calculatedRiskReward === null ? null : round(calculatedRiskReward, 2),
+    indicators: primaryIndicators,
     candidate,
     marketData: Object.fromEntries(
       Object.entries(marketData).map(([timeframe, item]) => [
@@ -3321,13 +3337,48 @@ async function diagnosticsRoute(request, env) {
 // Informational only. NEVER used for trade decisions.
 // ------------------------------------------------------------
 
+function extractSpotPrice(payload) {
+  const priceKeys = ["price", "spot", "spot_price", "gold_price", "value", "rate"];
+  const queue = [payload];
+  const seen = new Set();
+  let visited = 0;
+
+  while (queue.length && visited < 100) {
+    const item = queue.shift();
+    visited++;
+    if (item === null || item === undefined) continue;
+    if (typeof item === "number" && Number.isFinite(item) && item > 0) return item;
+    if (typeof item !== "object" || seen.has(item)) continue;
+    seen.add(item);
+
+    for (const key of priceKeys) {
+      const value = item[key];
+      const parsed = typeof value === "number" ? value : Number(value);
+      if (value !== null && value !== undefined && value !== "" &&
+          Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    for (const value of Object.values(item)) {
+      if (value && typeof value === "object") queue.push(value);
+    }
+  }
+  return null;
+}
+
 async function spotRoute() {
   try {
     const data = await fetchJSON(SPOT_URL, {}, 10000);
+    const price = extractSpotPrice(data);
+
+    if (price === null) {
+      return errorResponse("XAUS provider responded but no valid USD/oz spot price was found.", 502);
+    }
 
     return json({
       success: true,
       source: "XAUS_INFORMATIONAL_ONLY",
+      price,
+      timestamp: data?.timestamp || data?.updatedAt || data?.updated_at || null,
+      stale: Boolean(data?.stale),
       data
     });
   } catch (error) {
@@ -3431,7 +3482,10 @@ async function handleRequest(request, env) {
       return chartRoute(request, env);
     }
 
-    if (method === "POST" && path === "/api/analyze") {
+    // Support both methods for compatibility with existing dashboard
+    // clients. GET accepts interval/range query parameters; analysis
+    // continues to use the latest validated broker candles from MT5.
+    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
       return analyzeRoute(request, env);
     }
 
@@ -3481,5 +3535,5 @@ export default {
 };
 
 // ============================================================
-// END OF WORKER.JS — VERSION 1.72
+// END OF WORKER.JS — VERSION 1.73
 // ============================================================
