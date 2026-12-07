@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#080d18">
 <title>mentor_forexbot | Gold Intelligence Terminal</title>
-<!-- Dashboard compatibility release: v1.79 (Worker v1.74 / EA v1.73) -->
+<!-- Dashboard automation-control release: v1.80 (Worker v1.74 / EA v1.73) -->
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -578,6 +578,18 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="data-row"><span>Automation</span><strong id="serverAutomationStatus" class="red">DISABLED</strong></div>
       <div class="data-row"><span>Execution mode</span><strong id="serverExecutionMode" class="red">DISABLED</strong></div>
       <div class="data-row"><span>Execution policy</span><strong class="green">DEMO ONLY</strong></div>
+    </div>
+
+    <div class="card" style="margin:16px 0;padding:18px;background:#0b1422;border:1px solid #34445e">
+      <div class="card-head" style="align-items:center">
+        <div>
+          <div class="metric-label">AUTOMATED EXECUTION CONTROL</div>
+          <div class="metric-value" id="autoTradeControlStatus">CHECKING STATUS</div>
+          <p class="help">Starts or stops new automated trade entries through your authenticated Worker settings.</p>
+        </div>
+        <button class="btn gold" id="automaticTradeToggleBtn" type="button" style="min-width:220px">START AUTOMATIC TRADING</button>
+      </div>
+      <p class="help" id="automaticTradeControlMessage">Use only with your Exness DEMO account. Stop disables new automated entries.</p>
     </div>
 
     <div class="form-grid" style="margin-top:15px">
@@ -2305,6 +2317,7 @@ async function loadRiskSettings(){
     $("serverRRInput").value=rr;
     $("serverMaxPositionsInput").value=String(Math.min(5,Math.max(1,positions)));
     $("serverAutomationInput").value=automation?"1":"0";
+    updateAutomaticTradeControl(automation);
 
     $("riskPercent").value=risk;
     scheduleAutomationCycle();
@@ -2317,6 +2330,32 @@ async function loadRiskSettings(){
 }
 
 $("reloadRiskSettingsBtn").addEventListener("click",loadRiskSettings);
+
+function updateAutomaticTradeControl(enabled){
+  const button=$("automaticTradeToggleBtn");
+  const status=$("autoTradeControlStatus");
+  if(!button||!status)return;
+  status.textContent=enabled?"AUTOMATION ENABLED":"AUTOMATION DISABLED";
+  status.className="metric-value "+(enabled?"green":"red");
+  button.textContent=enabled?"STOP AUTOMATIC TRADING":"START AUTOMATIC TRADING";
+  button.className=enabled?"btn":"btn gold";
+  button.dataset.enabled=enabled?"1":"0";
+}
+
+$("automaticTradeToggleBtn").addEventListener("click",()=>{
+  const currentlyEnabled=$("automaticTradeToggleBtn").dataset.enabled==="1";
+  const nextEnabled=!currentlyEnabled;
+  if(nextEnabled){
+    const confirmed=confirm("Enable automatic trade entries on the verified Exness DEMO account only? Confirm that the EA is attached to XAUUSDm, EnableAutomatedExecution=true, MT5 Algo Trading is enabled, and Worker safety checks are passing.");
+    if(!confirmed)return;
+  }else{
+    const confirmed=confirm("Stop automatic trading? This disables new automated entries. Existing positions are not automatically closed.");
+    if(!confirmed)return;
+  }
+  $("serverAutomationInput").value=nextEnabled?"1":"0";
+  $("automaticTradeControlMessage").textContent="Saving automation setting...";
+  $("saveRiskSettingsBtn").click();
+});
 
 // Automated cycles are executed by the Cloudflare Worker's scheduled()
 // handler. The dashboard deliberately does not run a second client-side
@@ -2372,6 +2411,10 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
       throw new Error(result.error||"Settings were not saved.");
     }
 
+    updateAutomaticTradeControl(automation);
+    $("automaticTradeControlMessage").textContent=automation
+      ? "Automation enabled in Worker settings. DEMO safeguards still apply."
+      : "Automation stopped. New automated entries are disabled.";
     $("riskSettingsMessage").textContent=automation
       ? "Settings saved. DEMO automation is enabled in the Worker. Ensure the Cloudflare Cron Trigger is configured and the EA is attached to XAUUSDm on your Exness DEMO account with EnableAutomatedExecution=true. The dashboard may be closed."
       : "Settings saved. Automation is disabled; no new automated trades will be requested.";
@@ -2380,6 +2423,7 @@ $("saveRiskSettingsBtn").addEventListener("click",async()=>{
     scheduleAutomationCycle();
 
   }catch(error){
+    $("automaticTradeControlMessage").textContent="Could not update automation: "+error.message;
     $("riskSettingsMessage").textContent=
       "Could not save settings: "+error.message;
   }finally{
