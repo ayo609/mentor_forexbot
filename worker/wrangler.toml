@@ -8,3 +8,5 @@ workers_dev = true
 binding = "BOT_DB"
 database_name = "mentor-forexbot-db"
 database_id = "75129130-5505-4567-9475-487b46ec71c3"
+[triggers]
+crons = ["*/5 * * * *"]
