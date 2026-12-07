@@ -25,7 +25,7 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 const SYMBOL = "XAUUSDm";
-const STRATEGY_VERSION = "MFB-AUTO-1.0";
+const STRATEGY_VERSION = "MFB-AUTO-1.1";
 
 const MAX_TELEMETRY_AGE_SECONDS = 120;
 const MAX_QUOTE_AGE_SECONDS = 60;
@@ -681,23 +681,21 @@ function validateClosedCandles(candles, timeframe) {
     };
   }
 
-  for (let i = 1; i < candles.length; i++) {
-    const previous = candles[i - 1];
+  for (let i = 0; i < candles.length; i++) {
     const current = candles[i];
+    const previous = candles[i - 1];
 
-    if (current.time <= previous.time) {
+    if (!Number.isFinite(current.time) || current.time % interval !== 0) {
+      return { valid: false, reason: "Candle timestamp alignment is invalid." };
+    }
+
+    if (i > 0 && current.time <= previous.time) {
       return {
         valid: false,
         reason: "Candle timestamps are not strictly increasing."
       };
     }
 
-    if (current.time % interval !== 0) {
-      return {
-        valid: false,
-        reason: "Candle timestamp alignment is invalid."
-      };
-    }
   }
 
   return {
@@ -2081,6 +2079,65 @@ async function runAutomatedTradingCycle(env, userUid, device) {
     };
   }
 
+  // Deterministic preflight gates run before candle analysis and Gemini.
+  if (await hasActiveCommand(db, device)) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "An active trade command already exists." };
+  }
+
+  const cooldownSince = new Date(Date.now() - MIN_COMMAND_COOLDOWN_SECONDS * 1000).toISOString();
+  const recentCommand = await db.prepare(`
+    SELECT id FROM trade_commands
+    WHERE user_uid = ? AND device_id = ?
+      AND command_type = 'OPEN_MARKET' AND created_at > ?
+    LIMIT 1
+  `).bind(device.user_uid, device.id, cooldownSince).first();
+
+  if (recentCommand) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "The five-minute trade-command cooldown is active." };
+  }
+
+  const preflightMetrics = getBrokerMetrics(device);
+  if (!preflightMetrics.symbolTradeAllowed ||
+      !preflightMetrics.accountTradeAllowed ||
+      !preflightMetrics.terminalConnected) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "Terminal, account or symbol trading permission is disabled." };
+  }
+
+  if (preflightMetrics.spreadPoints === null ||
+      preflightMetrics.spreadPoints > MAX_SPREAD_POINTS) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "Spread is missing or exceeds the configured limit." };
+  }
+
+  const preflightEquity = number(device.account_equity);
+  if (preflightEquity === null || preflightEquity <= 0) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "Broker equity telemetry is invalid." };
+  }
+
+  const preflightMaxPositions = clamp(
+    Math.floor(number(settings.max_open_positions, DEFAULT_SETTINGS.max_open_positions)),
+    1, MAX_OPEN_POSITIONS
+  );
+  if (await countOpenTradeReports(db, device) >= preflightMaxPositions) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: "Maximum open-position limit reached." };
+  }
+
+  const preflightDailyRecord = await getOrCreateDailyRisk(db, device);
+  const preflightDaily = calculateDailyDrawdown(preflightDailyRecord, preflightEquity);
+  const preflightDailyLimit = clamp(
+    number(settings.daily_loss_limit_percent, DEFAULT_SETTINGS.daily_loss_limit_percent),
+    0.1, MAX_DAILY_LOSS_PERCENT
+  );
+  if (!preflightDaily.valid || preflightDaily.drawdownPercent >= preflightDailyLimit) {
+    return { success: true, signal: "WAIT", execution: "BLOCKED",
+      reason: preflightDaily.valid ? "Daily loss limit has been reached." : preflightDaily.reason };
+  }
+
   const marketData = {};
 
   for (const timeframe of STRATEGY_TIMEFRAMES) {
@@ -2225,9 +2282,9 @@ async function createPairCode(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
 
-  const code = String(
-    Math.floor(100000 + Math.random() * 900000)
-  );
+  const random = new Uint32Array(1);
+  crypto.getRandomValues(random);
+  const code = String(100000 + (random[0] % 900000));
 
   const codeHash = await sha256Hex(code);
   const id = randomHex(16);
@@ -2685,13 +2742,63 @@ async function mt5GetCommands(request, env) {
     return errorResponse("Stored trade command is invalid.", 500);
   }
 
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    await db.prepare(`
+      UPDATE trade_commands
+      SET status = 'FAILED', completed_at = ?, result = ?
+      WHERE id = ? AND device_id = ? AND status = 'RECEIVED'
+    `).bind(
+      isoNow(),
+      JSON.stringify({ error: "Stored command payload must be a JSON object." }),
+      claimed.id,
+      device.id
+    ).run();
+    return errorResponse("Stored trade command is invalid.", 500);
+  }
+
   const freshDevice = await getDeviceById(db, device.id, device.user_uid);
   const settings = await getBotSettings(db, device.user_uid);
   const connection = getBrokerConnectionStatus(freshDevice);
   const metrics = freshDevice ? getBrokerMetrics(freshDevice) : {};
 
   let blockReason = "";
-  if (!freshDevice) {
+  const payloadDirection = String(payload.direction || "").toUpperCase();
+  const payloadEntry = number(payload.entryReference);
+  const payloadStop = number(payload.stopLoss);
+  const payloadTarget = number(payload.takeProfit);
+  const payloadVolume = number(payload.volume);
+  const payloadExpiry = toUnixSeconds(payload.expiresAt);
+  const dbExpiry = toUnixSeconds(claimed.expires_at);
+  const payloadRR = payloadEntry !== null && payloadStop !== null &&
+    payloadTarget !== null && Math.abs(payloadEntry - payloadStop) > 0
+      ? Math.abs(payloadTarget - payloadEntry) / Math.abs(payloadEntry - payloadStop)
+      : null;
+
+  if (claimed.command_type !== "OPEN_MARKET") {
+    blockReason = "Unsupported trade command type.";
+  } else if (
+    payload.commandId !== claimed.id ||
+    payload.action !== "OPEN_MARKET" ||
+    payload.symbol !== SYMBOL ||
+    payload.accountMode !== "DEMO" ||
+    !["BUY", "SELL"].includes(payloadDirection) ||
+    payloadVolume === null || payloadVolume <= 0 ||
+    payloadEntry === null || payloadEntry <= 0 ||
+    payloadStop === null || payloadStop <= 0 ||
+    payloadTarget === null || payloadTarget <= 0 ||
+    payloadExpiry === null || dbExpiry === null ||
+    payloadExpiry <= unixNow() || dbExpiry <= unixNow() ||
+    Math.abs(payloadExpiry - dbExpiry) > 2 ||
+    payloadRR === null ||
+    payloadRR < number(settings.minimum_risk_reward, DEFAULT_SETTINGS.minimum_risk_reward)
+  ) {
+    blockReason = "Trade command payload failed strict validation.";
+  } else if (
+    (payloadDirection === "BUY" && !(payloadStop < payloadEntry && payloadTarget > payloadEntry)) ||
+    (payloadDirection === "SELL" && !(payloadStop > payloadEntry && payloadTarget < payloadEntry))
+  ) {
+    blockReason = "Trade command price levels are inconsistent with its direction.";
+  } else if (!freshDevice) {
     blockReason = "Paired device no longer exists.";
   } else if (!validateDemoAccount(freshDevice)) {
     blockReason = "Account is not an Exness DEMO account.";
@@ -2927,12 +3034,24 @@ async function mt5SubmitReport(request, env) {
     return errorResponse("Position reports require brokerTicket or positionId.");
   }
 
+  const dealId = String(
+    body.dealId || body.dealTicket || body.deal_ticket || ""
+  ).trim().slice(0, 100) || null;
+
+  if (eventType === "DEAL_EXIT" && !dealId) {
+    return errorResponse(
+      "DEAL_EXIT requires a unique dealId or dealTicket for duplicate-safe profit accounting.",
+      422
+    );
+  }
+
   const reportJson = {
     ...body,
     commandId,
     eventType,
     positionId,
     brokerTicket,
+    dealId,
     floatingProfit: eventType === "POSITION_SNAPSHOT" ? profit : null,
     receivedAt: isoNow()
   };
@@ -2943,7 +3062,7 @@ async function mt5SubmitReport(request, env) {
   // later position snapshot even when MT5 order ticket != position ticket.
   if (commandId) {
     existing = await db.prepare(`
-      SELECT id, status, profit
+      SELECT id, status, profit, report_json
       FROM trade_reports
       WHERE user_uid = ?
         AND device_id = ?
@@ -2981,7 +3100,7 @@ async function mt5SubmitReport(request, env) {
   // 3. Last-resort fallback for command reports and older MT5 tickets.
   if (!existing && brokerTicket) {
     existing = await db.prepare(`
-      SELECT id, status, profit
+      SELECT id, status, profit, report_json
       FROM trade_reports
       WHERE user_uid = ?
         AND device_id = ?
@@ -3001,13 +3120,43 @@ async function mt5SubmitReport(request, env) {
     storedStatus = "PARTIAL_CLOSED";
   }
 
-  // Position snapshots carry floating P/L; deal-exit events carry realized
-  // P/L. Preserve realized P/L and accumulate each partial/final exit once.
+  // Floating snapshots never overwrite realized P/L. Each broker deal is
+  // added once; retries with the same deal identifier are ignored.
   let profitToStore = profit;
+  let duplicateDeal = false;
   if (eventType === "POSITION_SNAPSHOT") {
     profitToStore = null;
-  } else if (eventType === "DEAL_EXIT" && profit !== null && existing) {
-    profitToStore = number(existing.profit, 0) + profit;
+  } else if (eventType === "DEAL_EXIT") {
+    let previousReport = {};
+    try {
+      previousReport = JSON.parse(existing?.report_json || "{}");
+    } catch {
+      previousReport = {};
+    }
+    const processedDealIds = Array.isArray(previousReport.processedDealIds)
+      ? previousReport.processedDealIds.map(String)
+      : [];
+    if (processedDealIds.includes(dealId)) {
+      duplicateDeal = true;
+      profitToStore = number(existing?.profit, 0);
+      reportJson.processedDealIds = processedDealIds;
+    } else {
+      reportJson.processedDealIds = [...processedDealIds, dealId].slice(-200);
+      profitToStore = number(existing?.profit, 0) + number(profit, 0);
+    }
+  }
+
+  if (existing && duplicateDeal) {
+    return json({
+      success: true,
+      saved: true,
+      updated: false,
+      duplicate: true,
+      reportId: existing.id,
+      eventType,
+      status: existing.status,
+      profit: number(existing.profit, 0)
+    });
   }
 
   if (existing) {
@@ -3769,5 +3918,5 @@ export default {
 };
 
 // ============================================================
-// END OF WORKER.JS — VERSION 1.74
+// END OF WORKER.JS — VERSION 1.75
 // ============================================================
