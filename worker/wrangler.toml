@@ -3,3 +3,8 @@ name = "mentor-forexbot"
 main = "worker.js"
 compatibility_date = "2026-12-02"
 workers_dev = true
+
+[[d1_databases]]
+binding = "BOT_DB"
+database_name = "mentor_forexbot"
+database_id = "75129130-5505-4567-9475-487b46ec71c3"
