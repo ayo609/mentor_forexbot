@@ -2151,8 +2151,7 @@ async function runAutomatedTradingCycle(env, userUid, device) {
       db,
       device,
       timeframe,
-      500,
-      { allowStale: true }
+      500
     );
 
     if (!marketData[timeframe].indicators.valid) {
@@ -3513,7 +3512,8 @@ async function analyzeRoute(request, env) {
       db,
       device,
       timeframe,
-      500
+      500,
+      { allowStale: true }
     );
   }
 
