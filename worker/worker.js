@@ -521,6 +521,46 @@ function parseStatusJson(device) {
   }
 }
 
+function getMarketSessionStatus(device, marketData = {}) {
+  const now = new Date();
+  const utcDay = now.getUTCDay();
+  const connection = getBrokerConnectionStatus(device);
+  const timeframeFreshness = {};
+
+  for (const [timeframe, item] of Object.entries(marketData || {})) {
+    const latest = number(item?.indicators?.latestCandleTime);
+    const interval = intervalSeconds(timeframe);
+    const ageSeconds = latest === null ? null : Math.max(0, unixNow() - latest);
+    timeframeFreshness[timeframe] = {
+      latestCandleTime: latest === null ? null : new Date(latest * 1000).toISOString(),
+      ageSeconds,
+      fresh: ageSeconds !== null && interval !== null && ageSeconds <= interval * 3
+    };
+  }
+
+  const weekendClosed = utcDay === 6;
+  const status = weekendClosed
+    ? "WEEKEND_CLOSED"
+    : connection.connected && connection.quoteFresh
+      ? "LIVE_QUOTES"
+      : "NO_FRESH_QUOTES";
+
+  return {
+    status,
+    weekendClosed,
+    quoteFresh: connection.quoteFresh === true,
+    quoteAgeSeconds: connection.quoteAgeSeconds ?? null,
+    heartbeatFresh: connection.heartbeatFresh === true,
+    checkedAt: now.toISOString(),
+    timeframes: timeframeFreshness,
+    message: weekendClosed
+      ? "Gold market is closed for Saturday. Historical candles are for analysis only."
+      : connection.connected && connection.quoteFresh
+        ? "Fresh broker quotes are being received. Confirm the broker session is tradable before any DEMO test."
+        : connection.reason || "No fresh broker quote is available; new entries must remain blocked."
+  };
+}
+
 function getBrokerConnectionStatus(device) {
   if (!device) {
     return {
@@ -2075,6 +2115,14 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   }
 
   const connection = getBrokerConnectionStatus(device);
+  if (new Date().getUTCDay() === 6) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: "Gold market is closed on Saturday. No trade commands may be created."
+    };
+  }
 
   if (!connection.connected || !connection.quoteFresh) {
     return {
@@ -3529,10 +3577,13 @@ async function analyzeRoute(request, env) {
       ? Math.abs(candidateTarget - candidateEntry) / Math.abs(candidateEntry - candidateStop)
       : null;
 
+  const marketStatus = getMarketSessionStatus(device, marketData);
   const result = {
     success: true,
     symbol: SYMBOL,
     timeframe: "15m",
+    marketStatus,
+    dataFreshness: marketStatus.timeframes,
     signal: candidate.signal,
     trend: primaryIndicators.valid ? primaryIndicators.trend : "UNKNOWN",
     reason: candidate.reason,
@@ -3688,6 +3739,18 @@ async function diagnosticsRoute(request, env) {
         ? validateDemoAccount(device)
         : false,
       candles: candleStatus,
+      marketStatus: getMarketSessionStatus(device, {}),
+      riskControls: {
+        riskPercent: number(settings.risk_percent, DEFAULT_SETTINGS.risk_percent),
+        dailyLossLimitPercent: number(settings.daily_loss_limit_percent, DEFAULT_SETTINGS.daily_loss_limit_percent),
+        maxOpenPositions: number(settings.max_open_positions, DEFAULT_SETTINGS.max_open_positions),
+        minimumRiskReward: number(settings.minimum_risk_reward, DEFAULT_SETTINGS.minimum_risk_reward),
+        maximumRiskPercent: MAX_RISK_PERCENT,
+        maximumDailyLossPercent: MAX_DAILY_LOSS_PERCENT,
+        aggregateOpenRiskCeilingPercent: MAX_AGGREGATE_RISK_PERCENT,
+        executionPolicy: "DEMO_ONLY",
+        realAccountExecution: false
+      },
       automationEnabled:
         number(settings.automation_enabled, 0) === 1,
       executionMode: settings.execution_mode || "DISABLED",
