@@ -432,6 +432,22 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
 
+  <div class="card" style="margin-top:14px" id="strategyDiagnosticsCard">
+    <div class="card-head">
+      <h3>Multi-Timeframe Strategy Diagnostics</h3>
+      <small>Read-only · M5 / M15 / M30</small>
+    </div>
+    <p class="help" id="strategyDiagnosticsNote">Run Technical Analysis to inspect each strategy timeframe.</p>
+    <div class="grid three-col" id="strategyDiagnosticsGrid">
+      <div class="notice">M5: Awaiting analysis</div>
+      <div class="notice">M15: Awaiting analysis</div>
+      <div class="notice">M30: Awaiting analysis</div>
+    </div>
+    <div class="data-row" style="margin-top:12px">
+      <span>Strategy blocker</span><strong id="strategyDiagnosticsBlocker">Not evaluated</strong>
+    </div>
+  </div>
+
   <div class="card" style="margin-top:14px">
     <h3 style="font-size:13px;margin-bottom:12px">Data Integrity</h3>
     <div class="data-row"><span>Completed candles</span><strong id="integrityCompleted">—</strong></div>
@@ -1822,6 +1838,77 @@ function updateSignalAge(){
   );
 }
 
+function renderStrategyDiagnostics(analysis){
+  const grid=$("strategyDiagnosticsGrid");
+  if(!grid)return;
+
+  const market=analysis.marketData||{};
+  const candidate=analysis.candidate||{};
+  const rows=[
+    {key:"5m",label:"M5",role:"Entry confirmation"},
+    {key:"15m",label:"M15",role:"Trend and RSI filter"},
+    {key:"30m",label:"M30",role:"Higher-timeframe filter"}
+  ];
+
+  grid.innerHTML=rows.map(row=>{
+    const item=market[row.key]||{};
+    const ind=item.indicators||{};
+    const structure=ind.structure||{};
+    const valid=item.valid===true||ind.valid===true;
+    const trend=ind.trend||"Not supplied";
+    const rsi=Number.isFinite(Number(ind.rsi14))?Number(ind.rsi14).toFixed(2):"Not supplied";
+    const candle=structure.direction||"Not supplied";
+    const engulf=structure.bullishEngulfing?"Bullish engulfing":structure.bearishEngulfing?"Bearish engulfing":"No engulfing confirmation";
+    const status=!valid?"INVALID":trend==="BULLISH"||trend==="BEARISH"?"VALID":"CHECK";
+    const cls=status==="VALID"?"green":status==="INVALID"?"red":"";
+    return `<div class="card" style="padding:12px">
+      <div class="data-row"><strong>${row.label}</strong><strong class="${cls}">${status}</strong></div>
+      <div class="help">${row.role}</div>
+      <div class="data-row"><span>Data validation</span><strong>${valid?"Valid":"Invalid / missing"}</strong></div>
+      <div class="data-row"><span>Trend</span><strong>${trend}</strong></div>
+      <div class="data-row"><span>RSI 14</span><strong>${rsi}</strong></div>
+      <div class="data-row"><span>Candle structure</span><strong>${candle}</strong></div>
+      <div class="help">${engulf}</div>
+    </div>`;
+  }).join("");
+
+  const summary=candidate.timeframeSummary||{};
+  const m5=summary["5m"]||{};
+  const m15=summary["15m"]||{};
+  const m30=summary["30m"]||{};
+  const details=[];
+  if(!market["5m"]?.valid||!market["15m"]?.valid||!market["30m"]?.valid){
+    details.push("One or more required timeframes are invalid.");
+  }else{
+    if(!(m5.trend===m15.trend&&m15.trend===m30.trend)){
+      details.push("M5, M15 and M30 trends are not aligned.");
+    }
+    if(m15.rsi!==undefined&&m15.trend==="BULLISH"&&(m15.rsi<50||m15.rsi>68)){
+      details.push("M15 RSI is outside the permitted BUY range.");
+    }
+    if(m15.rsi!==undefined&&m15.trend==="BEARISH"&&(m15.rsi<32||m15.rsi>50)){
+      details.push("M15 RSI is outside the permitted SELL range.");
+    }
+    if(m5.rsi!==undefined&&m5.trend==="BULLISH"&&(m5.rsi<45||m5.rsi>72)){
+      details.push("M5 RSI does not confirm bullish momentum.");
+    }
+    if(m5.rsi!==undefined&&m5.trend==="BEARISH"&&(m5.rsi<28||m5.rsi>55)){
+      details.push("M5 RSI does not confirm bearish momentum.");
+    }
+    if(m5.structure&&m5.trend==="BULLISH"&&m5.structure!=="BULLISH"){
+      details.push("M5 candle structure does not confirm BUY.");
+    }
+    if(m5.structure&&m5.trend==="BEARISH"&&m5.structure!=="BEARISH"){
+      details.push("M5 candle structure does not confirm SELL.");
+    }
+  }
+
+  const blocker=details[0]||candidate.reason||analysis.reason||"No specific blocker supplied by Worker.";
+  setText("strategyDiagnosticsBlocker",blocker);
+  setText("strategyDiagnosticsNote",
+    "Values below are returned by the Worker. This panel does not alter entry rules or execute trades.");
+}
+
 /* UPDATE ANALYSIS DISPLAY */
 function updateAnalysisUI(analysis,data={}){
   latestAnalysis=analysis;
@@ -1915,6 +2002,9 @@ function updateAnalysisUI(analysis,data={}){
     analysis.reason||
     reasons
   );
+
+  // Read-only view of the exact timeframe inputs used by the Worker strategy.
+  renderStrategyDiagnostics(analysis);
 
   setText(
     "marketDirection",
