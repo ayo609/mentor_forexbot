@@ -448,6 +448,26 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
 
+  <div class="card" style="margin-top:14px" id="marketRiskReadinessCard">
+    <div class="card-head">
+      <h3>Market Status & Risk Readiness</h3>
+      <small>Read-only safeguards</small>
+    </div>
+    <div class="data-row"><span>Market session</span><strong id="marketSessionStatus">Awaiting analysis</strong></div>
+    <div class="data-row"><span>Broker quote age</span><strong id="marketQuoteAge">Not supplied</strong></div>
+    <div class="data-row"><span>M5 candle age</span><strong id="freshness5m">Not supplied</strong></div>
+    <div class="data-row"><span>M15 candle age</span><strong id="freshness15m">Not supplied</strong></div>
+    <div class="data-row"><span>M30 candle age</span><strong id="freshness30m">Not supplied</strong></div>
+    <p class="help" id="marketSessionMessage">Run Technical Analysis to inspect market status and candle freshness.</p>
+    <div style="height:1px;background:rgba(255,255,255,.08);margin:10px 0"></div>
+    <div class="data-row"><span>Configured risk per trade</span><strong id="riskControlPerTrade">Not loaded</strong></div>
+    <div class="data-row"><span>Daily loss limit</span><strong id="riskControlDailyLoss">Not loaded</strong></div>
+    <div class="data-row"><span>Maximum open positions</span><strong id="riskControlPositions">Not loaded</strong></div>
+    <div class="data-row"><span>Minimum risk-to-reward</span><strong id="riskControlRR">Not loaded</strong></div>
+    <div class="data-row"><span>Aggregate open-risk ceiling</span><strong id="riskControlAggregate">Not loaded</strong></div>
+    <div class="data-row"><span>Execution policy</span><strong id="riskControlExecution">DEMO_ONLY · REAL BLOCKED</strong></div>
+  </div>
+
   <div class="card" style="margin-top:14px">
     <h3 style="font-size:13px;margin-bottom:12px">Data Integrity</h3>
     <div class="data-row"><span>Completed candles</span><strong id="integrityCompleted">—</strong></div>
@@ -1568,6 +1588,15 @@ async function loadDiagnostics(){
 
   latestBrokerDetails=broker;
   updateBrokerUI({brokerDetails:broker,brokerSymbol:broker.symbol||result.brokerSymbol});
+
+  const risk=result.checks?.riskControls||{};
+  if(risk.riskPercent!==undefined)setText("riskControlPerTrade",risk.riskPercent+"%");
+  if(risk.dailyLossLimitPercent!==undefined)setText("riskControlDailyLoss",risk.dailyLossLimitPercent+"%");
+  if(risk.maxOpenPositions!==undefined)setText("riskControlPositions",String(risk.maxOpenPositions));
+  if(risk.minimumRiskReward!==undefined)setText("riskControlRR",Number(risk.minimumRiskReward).toFixed(2)+":1");
+  if(risk.aggregateOpenRiskCeilingPercent!==undefined)setText("riskControlAggregate",risk.aggregateOpenRiskCeilingPercent+"%");
+  setText("riskControlExecution",risk.executionPolicy||"DEMO_ONLY · REAL BLOCKED");
+
   return result;
 }
 
@@ -2005,6 +2034,25 @@ function updateAnalysisUI(analysis,data={}){
 
   // Read-only view of the exact timeframe inputs used by the Worker strategy.
   renderStrategyDiagnostics(analysis);
+
+  const marketStatus=analysis.marketStatus||{};
+  setText("marketSessionStatus",(marketStatus.status||"NOT SUPPLIED").replaceAll("_"," "));
+  setText("marketQuoteAge",
+    marketStatus.quoteAgeSeconds!==null&&marketStatus.quoteAgeSeconds!==undefined
+      ?ageText(marketStatus.quoteAgeSeconds)
+      :"Not supplied"
+  );
+  setText("marketSessionMessage",
+    marketStatus.message||"Market-session status was not returned by the Worker."
+  );
+  const freshness=analysis.dataFreshness||marketStatus.timeframes||{};
+  for(const [tf,id] of [["5m","freshness5m"],["15m","freshness15m"],["30m","freshness30m"]]){
+    const item=freshness[tf]||{};
+    setText(id,item.ageSeconds!==null&&item.ageSeconds!==undefined
+      ?ageText(item.ageSeconds)+(item.fresh?" · FRESH":" · STALE")
+      :"Not supplied"
+    );
+  }
 
   setText(
     "marketDirection",
