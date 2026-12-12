@@ -1,7 +1,7 @@
 
 // ============================================================
 // MENTOR_FOREXBOT — AUTOMATED TRADING WORKER
-// VERSION 1.74 — AUTOMATION, POSITION IDENTITY AND RISK HARDENING
+// VERSION 1.76 — HISTORICAL ANALYSIS AND STRICT LIVE-TRADE FRESHNESS
 // PART 1 OF 3
 // Core configuration, authentication, D1 access, MT5 data,
 // technical indicators and market-data validation.
@@ -25,7 +25,7 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 const SYMBOL = "XAUUSDm";
-const STRATEGY_VERSION = "MFB-AUTO-1.1";
+const STRATEGY_VERSION = "MFB-AUTO-1.2";
 
 const MAX_TELEMETRY_AGE_SECONDS = 120;
 const MAX_QUOTE_AGE_SECONDS = 60;
@@ -648,8 +648,10 @@ async function getLatestBrokerCandles(
     .reverse();
 }
 
-function validateClosedCandles(candles, timeframe) {
+function validateClosedCandles(candles, timeframe, options = {}) {
   const interval = intervalSeconds(timeframe);
+  const allowStale = options.allowStale === true;
+
   if (!interval || !Array.isArray(candles)) {
     return {
       valid: false,
@@ -667,14 +669,23 @@ function validateClosedCandles(candles, timeframe) {
   const now = unixNow();
   const latest = candles[candles.length - 1];
 
-  if (!latest || now - latest.time < interval) {
+  if (!latest || !Number.isFinite(latest.time)) {
+    return {
+      valid: false,
+      reason: "Latest candle timestamp is invalid."
+    };
+  }
+
+  // Historical analysis may use the most recent completed candle even
+  // when the market is closed. Automated trading keeps strict freshness.
+  if (!allowStale && now - latest.time < interval) {
     return {
       valid: false,
       reason: `The latest ${timeframe} candle may still be forming.`
     };
   }
 
-  if (now - latest.time > interval * 3) {
+  if (!allowStale && now - latest.time > interval * 3) {
     return {
       valid: false,
       reason: `The latest ${timeframe} candle is stale.`
@@ -695,13 +706,13 @@ function validateClosedCandles(candles, timeframe) {
         reason: "Candle timestamps are not strictly increasing."
       };
     }
-
   }
 
   return {
     valid: true,
     count: candles.length,
-    latestTime: latest.time
+    latestTime: latest.time,
+    stale: now - latest.time > interval * 3
   };
 }
 
@@ -848,8 +859,8 @@ function calculateCandleStructure(candles) {
   };
 }
 
-function calculateTimeframeIndicators(candles, timeframe) {
-  const validation = validateClosedCandles(candles, timeframe);
+function calculateTimeframeIndicators(candles, timeframe, options = {}) {
+  const validation = validateClosedCandles(candles, timeframe, options);
 
   if (!validation.valid) {
     return {
@@ -923,7 +934,7 @@ function calculateTimeframeIndicators(candles, timeframe) {
 // MULTI-TIMEFRAME STRATEGY
 // ------------------------------------------------------------
 
-async function getBrokerMarketData(db, device, timeframe, limit = 500) {
+async function getBrokerMarketData(db, device, timeframe, limit = 500, options = {}) {
   const candles = await getLatestBrokerCandles(
     db,
     device,
@@ -933,7 +944,8 @@ async function getBrokerMarketData(db, device, timeframe, limit = 500) {
 
   const indicators = calculateTimeframeIndicators(
     candles,
-    timeframe
+    timeframe,
+    options
   );
 
   return { candles, indicators };
@@ -2145,7 +2157,8 @@ async function runAutomatedTradingCycle(env, userUid, device) {
       db,
       device,
       timeframe,
-      500
+      500,
+      { allowStale: true }
     );
 
     if (!marketData[timeframe].indicators.valid) {
@@ -3918,5 +3931,5 @@ export default {
 };
 
 // ============================================================
-// END OF WORKER.JS — VERSION 1.75
+// END OF WORKER.JS — VERSION 1.76
 // ============================================================
