@@ -3647,6 +3647,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
     const coverage = first === null || last === null || !interval
       ? 0 : Math.max(0, (last - first + interval) / 3600);
 
+    const timestampSet = new Set(timestamps);
     let expected = 0, actual = 0, missing = 0, gapCount = 0;
     let currentGap = null, largestGapMinutes = 0;
     const gaps = [];
@@ -3654,7 +3655,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
       for (let timestamp = first; timestamp <= last; timestamp += interval) {
         if (!isExpectedBrokerTradingTimestamp(timestamp, sessions, offsetSeconds)) continue;
         expected++;
-        if (timestamps.includes(timestamp)) {
+        if (timestampSet.has(timestamp)) {
           actual++;
           if (currentGap) {
             const durationMinutes = round(currentGap.missingCandles * interval / 60, 1);
@@ -3859,7 +3860,6 @@ async function automationDataQualityDiagnosticRoute(request, env) {
   const aggregateCap = equity !== null && equity > 0
     ? equity * MAX_AGGREGATE_RISK_PERCENT / 100 : null;
   const sessionOpen = brokerSessionIsOpenNow(status);
-  const sessionAvailable = sessionOpen !== null;
   const healthAlerts = [];
 
   if (!connection.connected) healthAlerts.push({ severity: "critical", code: "MT5_DISCONNECTED", message: connection.reason || "MT5 heartbeat is not current." });
