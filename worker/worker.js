@@ -3594,10 +3594,10 @@ function isExpectedBrokerTradingTimestamp(timestamp, sessions, offsetSeconds) {
     brokerDate.getUTCMinutes() * 60 + brokerDate.getUTCSeconds();
   const today = sessions.filter(item => item.day === day);
   const yesterday = sessions.filter(item => item.day === ((day + 6) % 7));
-  const inSession = item => item.fromSeconds < item.toSeconds
+  const inSameDaySession = item => item.fromSeconds < item.toSeconds
     ? seconds >= item.fromSeconds && seconds < item.toSeconds
-    : seconds >= item.fromSeconds || seconds < item.toSeconds;
-  return today.some(inSession) ||
+    : seconds >= item.fromSeconds;
+  return today.some(inSameDaySession) ||
     yesterday.some(item => item.fromSeconds > item.toSeconds && seconds < item.toSeconds);
 }
 
@@ -3620,7 +3620,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
     const coverage = first === null || last === null || !interval
       ? 0 : Math.max(0, (last - first + interval) / 3600);
 
-    let expected = 0, actual = 0, missing = 0;
+    let expected = 0, actual = 0, missing = 0, gapCount = 0;
     let currentGap = null, largestGapMinutes = 0;
     const gaps = [];
     if (first !== null && last !== null && interval && last >= first) {
@@ -3632,6 +3632,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
           if (currentGap) {
             const durationMinutes = round(currentGap.missingCandles * interval / 60, 1);
             largestGapMinutes = Math.max(largestGapMinutes, durationMinutes);
+            gapCount++;
             if (gaps.length < 12) gaps.push({
               start: new Date(currentGap.start).toISOString(),
               end: new Date(currentGap.end).toISOString(),
@@ -3650,6 +3651,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
       if (currentGap) {
         const durationMinutes = round(currentGap.missingCandles * interval / 60, 1);
         largestGapMinutes = Math.max(largestGapMinutes, durationMinutes);
+        gapCount++;
         if (gaps.length < 12) gaps.push({
           start: new Date(currentGap.start).toISOString(),
           end: new Date(currentGap.end).toISOString(),
@@ -3670,7 +3672,7 @@ function buildAnalysisDataIntegrity(marketData, device = null) {
       uniqueCandleCount: timestamps.length,
       expectedCandleCount: expected,
       missingCandleCount: missing,
-      gapCount: gaps.length + (gaps.length === 12 && currentGap ? 1 : 0),
+      gapCount,
       largestGapMinutes: round(largestGapMinutes, 1),
       gaps,
       continuityMethod: hasBrokerSessions
@@ -3771,6 +3773,24 @@ function evaluateExecutionDataQuality(marketData, device = null) {
   };
 }
 
+function brokerSessionIsOpenNow(status) {
+  const sessions = Array.isArray(status?.tradingSessions) ? status.tradingSessions : [];
+  const offset = number(status?.brokerUtcOffsetSeconds);
+  if (!sessions.length || offset === null) return null;
+  const local = new Date((unixNow() + offset) * 1000);
+  const day = local.getUTCDay();
+  const seconds = local.getUTCHours() * 3600 + local.getUTCMinutes() * 60 + local.getUTCSeconds();
+  const today = sessions.filter(item => item.day === day);
+  const yesterday = sessions.filter(item => item.day === ((day + 6) % 7));
+  const activeToday = today.some(item => item.fromSeconds < item.toSeconds
+    ? seconds >= item.fromSeconds && seconds < item.toSeconds
+    : seconds >= item.fromSeconds);
+  const activeOvernight = yesterday.some(item =>
+    item.fromSeconds > item.toSeconds && seconds < item.toSeconds
+  );
+  return activeToday || activeOvernight;
+}
+
 async function automationDataQualityDiagnosticRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -3783,7 +3803,32 @@ async function automationDataQualityDiagnosticRoute(request, env) {
   }
   const quality = evaluateExecutionDataQuality(marketData, device);
   const connection = getBrokerConnectionStatus(device);
+  const status = parseStatusJson(device);
+  const metrics = getBrokerMetrics(device);
+  const settings = await getBotSettings(db, user.uid);
+  const automationEnabled = number(settings.automation_enabled, 0) === 1;
+  const executionMode = String(settings.execution_mode || "").toUpperCase();
+  const maxPositions = clamp(Math.floor(number(settings.max_open_positions, DEFAULT_SETTINGS.max_open_positions)), 1, MAX_OPEN_POSITIONS);
+  const dailyLimit = clamp(number(settings.daily_loss_limit_percent, DEFAULT_SETTINGS.daily_loss_limit_percent), 0.1, MAX_DAILY_LOSS_PERCENT);
+  const equity = number(device.account_equity);
+  const dailyRecord = await getOrCreateDailyRisk(db, device);
+  const daily = calculateDailyDrawdown(dailyRecord, equity);
+  const openPositions = await countOpenTradeReports(db, device);
+  const activeCommand = await hasActiveCommand(db, device);
+  const cooldownSince = new Date(Date.now() - MIN_COMMAND_COOLDOWN_SECONDS * 1000).toISOString();
+  const recentCommand = await db.prepare(`
+    SELECT id FROM trade_commands
+    WHERE user_uid = ? AND device_id = ?
+      AND command_type = 'OPEN_MARKET' AND created_at > ?
+    LIMIT 1
+  `).bind(device.user_uid, device.id, cooldownSince).first();
+  const aggregate = await calculateAggregateOpenRisk(db, device, metrics);
+  const aggregateCap = equity !== null && equity > 0
+    ? equity * MAX_AGGREGATE_RISK_PERCENT / 100 : null;
+  const sessionOpen = brokerSessionIsOpenNow(status);
+  const sessionAvailable = sessionOpen !== null;
   const healthAlerts = [];
+
   if (!connection.connected) healthAlerts.push({ severity: "critical", code: "MT5_DISCONNECTED", message: connection.reason || "MT5 heartbeat is not current." });
   if (!connection.quoteFresh) healthAlerts.push({ severity: "warning", code: "QUOTE_STALE", message: "Broker quote is stale or unavailable." });
   for (const row of quality.dataIntegrity.timeframes) {
@@ -3792,26 +3837,25 @@ async function automationDataQualityDiagnosticRoute(request, env) {
     } else if (row.freshnessStatus === "aging") {
       healthAlerts.push({ severity: "warning", code: "CANDLE_DATA_AGING", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " candle feed is aging." });
     }
-    if (row.continuityPercent < 80) {
-      healthAlerts.push({ severity: "warning", code: "CONTINUITY_BELOW_80", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " continuity is " + row.continuityPercent + "%." });
-    }
+    if (row.continuityPercent < 80) healthAlerts.push({ severity: "warning", code: "CONTINUITY_BELOW_80", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " continuity is " + row.continuityPercent + "%." });
   }
 
-  const status = parseStatusJson(device);
-  const metrics = getBrokerMetrics(device);
-  const settings = await getBotSettings(db, user.uid);
-  const automationEnabled = number(settings.automation_enabled, 0) === 1;
   const checks = [
     { name: "Account type", pass: validateDemoAccount(device), detail: validateDemoAccount(device) ? "Verified Exness DEMO" : "Exness DEMO verification failed" },
-    { name: "Execution mode", pass: String(settings.execution_mode || "").toUpperCase() === "DEMO", detail: String(settings.execution_mode || "unset").toUpperCase() },
-    { name: "Automation switch", pass: !automationEnabled, detail: automationEnabled ? "ON — currently not safety-locked" : "OFF — safety lock active" },
+    { name: "Execution mode", pass: executionMode === "DEMO", detail: executionMode || "Not configured" },
+    { name: "Automation switch", pass: !automationEnabled, detail: automationEnabled ? "ON — safety lock is not active" : "OFF — safety lock active" },
     { name: "MT5 heartbeat", pass: connection.connected, detail: connection.connected ? "Connected" : connection.reason },
     { name: "Live quote", pass: connection.quoteFresh, detail: connection.quoteFresh ? "Fresh" : "Stale or unavailable" },
-    { name: "Terminal/account/symbol permissions", pass: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed, detail: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed ? "All permissions reported enabled" : "One or more permissions disabled" },
+    { name: "Terminal/account/symbol permissions", pass: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed, detail: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed ? "All permissions enabled" : "One or more permissions disabled" },
     { name: "Live spread", pass: metrics.spreadPoints !== null && metrics.spreadPoints <= MAX_SPREAD_POINTS, detail: metrics.spreadPoints === null ? "Missing" : metrics.spreadPoints + " points; limit " + MAX_SPREAD_POINTS },
     { name: "M5/M15/M30 data quality", pass: quality.approved, detail: quality.approved ? "All required timeframes valid, fresh and >=80%" : quality.failures.join(" ") },
-    { name: "Broker session telemetry", pass: Array.isArray(status.tradingSessions) && status.tradingSessions.length > 0 && number(status.brokerUtcOffsetSeconds) !== null, detail: Array.isArray(status.tradingSessions) && status.tradingSessions.length ? "MT5 session schedule received" : "Waiting for MT5 session telemetry" },
-    { name: "DEMO-only policy", pass: true, detail: "Worker policy remains DEMO_ONLY; real-account execution is rejected" }
+    { name: "Broker trading session", pass: sessionOpen === true, detail: sessionOpen === null ? "Waiting for MT5 session telemetry" : sessionOpen ? "Inside reported MT5 trading session" : "Outside reported MT5 trading session" },
+    { name: "Daily loss guard", pass: daily.valid && daily.drawdownPercent < dailyLimit, detail: daily.valid ? daily.drawdownPercent + "% drawdown; limit " + dailyLimit + "%" : daily.reason },
+    { name: "Open-position limit", pass: openPositions < maxPositions, detail: openPositions + " open; maximum " + maxPositions },
+    { name: "Active command lock", pass: !activeCommand, detail: activeCommand ? "An active command exists" : "No active command" },
+    { name: "Five-minute cooldown", pass: !recentCommand, detail: recentCommand ? "Cooldown is active" : "No recent command in cooldown window" },
+    { name: "Aggregate open risk", pass: aggregate.valid && aggregateCap !== null && aggregate.totalRisk <= aggregateCap, detail: aggregate.valid ? aggregate.totalRisk + " risk; ceiling " + round(aggregateCap, 2) : aggregate.reason },
+    { name: "DEMO-only policy", pass: true, detail: "Worker rejects REAL-account execution" }
   ];
 
   return json({
@@ -3827,7 +3871,7 @@ async function automationDataQualityDiagnosticRoute(request, env) {
     dataQualityScore: quality.dataQualityScore,
     failures: quality.failures,
     requiredContinuityPercent: 80,
-    note: "Read-only audit. It never evaluates a trade or creates a trade command.",
+    note: "Read-only audit. It never evaluates a trade or creates a trade command. A passing audit is not trade permission.",
     strategyVersion: STRATEGY_VERSION,
     timestamp: isoNow()
   });
