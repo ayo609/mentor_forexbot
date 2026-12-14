@@ -3540,8 +3540,8 @@ function buildAnalysisDataIntegrity(marketData) {
   const rows = Object.entries(marketData || {}).map(([timeframe, item]) => {
     const candles = Array.isArray(item?.candles) ? item.candles : [];
     const interval = intervalSeconds(timeframe);
-    const first = candles[0]?.time ?? null;
-    const last = candles.at(-1)?.time ?? null;
+    const first = toUnixSeconds(candles[0]?.time);
+    const last = toUnixSeconds(candles.at(-1)?.time);
     const age = last === null ? null : Math.max(0, now - last);
     const coverage = first === null || last === null || !interval
       ? 0
@@ -3552,8 +3552,19 @@ function buildAnalysisDataIntegrity(marketData) {
     const continuity = expected > 0
       ? Math.min(100, candles.length / expected * 100)
       : 0;
-    const fresh = age !== null && interval !== null && age <= interval * 2;
+
+    // Fresh <= 2 intervals; aging <= 3 intervals; older data is stale.
+    const freshnessStatus = age === null || !interval
+      ? "unavailable"
+      : age <= interval * 2
+        ? "fresh"
+        : age <= interval * 3
+          ? "aging"
+          : "stale";
+    const fresh = freshnessStatus === "fresh";
     const valid = item?.indicators?.valid === true && candles.length >= 60;
+    const continuityAdequate = continuity >= 80;
+
     return {
       timeframe,
       candleCount: candles.length,
@@ -3561,28 +3572,52 @@ function buildAnalysisDataIntegrity(marketData) {
       coverageHours: round(coverage, 2),
       latestSampleAgeSeconds: age,
       continuityPercent: round(continuity, 1),
+      continuityAdequate,
       valid,
       fresh,
+      freshnessStatus,
       latestCandleTime: last
     };
   });
+
   const total = rows.reduce((sum, row) => sum + row.candleCount, 0);
   const completed = rows.filter(row => row.valid).length;
   const maxCoverage = rows.length ? Math.max(...rows.map(row => row.coverageHours)) : 0;
   const ages = rows.map(row => row.latestSampleAgeSeconds).filter(value => value !== null);
   const latestAge = ages.length ? Math.max(...ages) : null;
-  const continuity = rows.length
+
+  const continuityScore = rows.length
     ? rows.reduce((sum, row) => sum + row.continuityPercent, 0) / rows.length
     : 0;
-  const freshness = rows.length
-    ? rows.filter(row => row.fresh).length / rows.length * 100
+  const freshnessScore = rows.length
+    ? rows.reduce((sum, row) => sum + (
+        row.freshnessStatus === "fresh" ? 100 :
+        row.freshnessStatus === "aging" ? 50 : 0
+      ), 0) / rows.length
     : 0;
-  const validity = rows.length
-    ? rows.filter(row => row.valid).length / rows.length * 100
+  const validityScore = rows.length
+    ? rows.filter(row => row.valid && row.continuityAdequate).length / rows.length * 100
     : 0;
-  const score = Math.round(continuity * 0.4 + freshness * 0.3 + validity * 0.3);
+
+  const score = Math.round(
+    continuityScore * 0.4 +
+    freshnessScore * 0.3 +
+    validityScore * 0.3
+  );
+
   const allValid = rows.length > 0 && rows.every(row => row.valid);
   const allFresh = rows.length > 0 && rows.every(row => row.fresh);
+  const allContinuous = rows.length > 0 && rows.every(row => row.continuityAdequate);
+  const anyStale = rows.some(row => row.freshnessStatus === "stale");
+  const anyUnavailable = rows.some(row => row.freshnessStatus === "unavailable");
+
+  let dataState = "Validated · fresh";
+  if (!allValid || !allContinuous || anyStale || anyUnavailable) {
+    dataState = "Incomplete · review required";
+  } else if (!allFresh) {
+    dataState = "Aging · refresh recommended";
+  }
+
   return {
     dataIntegrity: {
       completedCandleCount: rows.reduce((sum, row) => sum + (row.valid ? row.candleCount : 0), 0),
@@ -3592,7 +3627,8 @@ function buildAnalysisDataIntegrity(marketData) {
       priceAlignment: allValid
         ? "OHLC checks passed; cross-timeframe price parity is not inferred"
         : "One or more timeframes need valid candle data",
-      dataState: allValid && allFresh ? "Validated · fresh" : allValid ? "Validated · stale data" : "Incomplete · review required",
+      dataState,
+      continuityThresholdPercent: 80,
       timeframes: rows
     },
     dataQualityScore: score
