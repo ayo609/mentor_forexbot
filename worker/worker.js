@@ -2641,15 +2641,7 @@ async function mt5UploadCandles(request, env) {
       received_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(device_id, symbol, timeframe, candle_time)
-    DO UPDATE SET
-      open = excluded.open,
-      high = excluded.high,
-      low = excluded.low,
-      close = excluded.close,
-      tick_volume = excluded.tick_volume,
-      spread = excluded.spread,
-      real_volume = excluded.real_volume,
-      received_at = excluded.received_at
+    DO NOTHING
   `);
 
   const statements = [];
