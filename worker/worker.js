@@ -546,26 +546,32 @@ function getMarketSessionStatus(device, marketData = {}) {
     };
   }
 
+  const brokerSessionOpen = brokerSessionIsOpenNow(parseStatusJson(device));
   const weekendClosed = utcDay === 6;
-  const status = weekendClosed
-    ? "WEEKEND_CLOSED"
-    : connection.connected && connection.quoteFresh
-      ? "LIVE_QUOTES"
-      : "NO_FRESH_QUOTES";
+  const status = brokerSessionOpen === false
+    ? "BROKER_SESSION_CLOSED"
+    : brokerSessionOpen === true
+      ? connection.connected && connection.quoteFresh ? "LIVE_QUOTES" : "NO_FRESH_QUOTES"
+      : weekendClosed ? "WEEKEND_CLOSED"
+        : connection.connected && connection.quoteFresh ? "LIVE_QUOTES" : "NO_FRESH_QUOTES";
 
   return {
     status,
     weekendClosed,
+    brokerSessionOpen,
+    brokerSessionScheduleAvailable: brokerSessionOpen !== null,
     quoteFresh: connection.quoteFresh === true,
     quoteAgeSeconds: connection.quoteAgeSeconds ?? null,
     heartbeatFresh: connection.heartbeatFresh === true,
     checkedAt: now.toISOString(),
     timeframes: timeframeFreshness,
-    message: weekendClosed
-      ? "Gold market is closed for Saturday. Historical candles are for analysis only."
-      : connection.connected && connection.quoteFresh
-        ? "Fresh broker quotes are being received. Confirm the broker session is tradable before any DEMO test."
-        : connection.reason || "No fresh broker quote is available; new entries must remain blocked."
+    message: brokerSessionOpen === false
+      ? "The MT5-reported Exness symbol trading session is closed. Historical candles are analysis-only."
+      : brokerSessionOpen === null
+        ? "Exact MT5 trading-session telemetry is unavailable; automated entries remain blocked."
+        : connection.connected && connection.quoteFresh
+          ? "Fresh broker quotes are being received inside the reported MT5 trading session."
+          : connection.reason || "No fresh broker quote is available; new entries must remain blocked."
   };
 }
 
@@ -2130,6 +2136,17 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   }
 
   const connection = getBrokerConnectionStatus(device);
+  const brokerSessionOpen = brokerSessionIsOpenNow(parseStatusJson(device));
+  if (brokerSessionOpen !== true) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED",
+      reason: brokerSessionOpen === false
+        ? "The MT5-reported Exness symbol trading session is closed."
+        : "Exact MT5 trading-session telemetry is required before automated execution."
+    };
+  }
   if (new Date().getUTCDay() === 6) {
     return {
       success: true,
