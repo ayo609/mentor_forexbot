@@ -2213,7 +2213,7 @@ async function runAutomatedTradingCycle(env, userUid, device) {
 
   // Hard execution gate: every required timeframe must be valid, fresh,
   // and at least 80% continuous before strategy evaluation can proceed.
-  const initialQuality = evaluateExecutionDataQuality(marketData);
+  const initialQuality = evaluateExecutionDataQuality(marketData, device);
   if (!initialQuality.approved) {
     return {
       success: true,
@@ -2562,7 +2562,22 @@ async function mt5Heartbeat(request, env) {
     brokerCompany: String(body.company || body.broker || "Exness").slice(0, 100),
     brokerServer: String(body.server || "").slice(0, 100),
     accountLogin: String(body.accountLogin || "").slice(0, 40),
-    quoteTime
+    quoteTime,
+    brokerUtcOffsetSeconds: Number.isFinite(Number(body.brokerUtcOffsetSeconds)) &&
+      Math.abs(Number(body.brokerUtcOffsetSeconds)) <= 50400
+        ? Math.trunc(Number(body.brokerUtcOffsetSeconds)) : null,
+    tradingSessions: Array.isArray(body.tradingSessions)
+      ? body.tradingSessions.slice(0, 70).map(session => ({
+          day: Math.trunc(number(session?.day, -1)),
+          fromSeconds: Math.trunc(number(session?.fromSeconds, -1)),
+          toSeconds: Math.trunc(number(session?.toSeconds, -1))
+        })).filter(session =>
+          session.day >= 0 && session.day <= 6 &&
+          session.fromSeconds >= 0 && session.fromSeconds < 86400 &&
+          session.toSeconds >= 0 && session.toSeconds < 86400 &&
+          session.fromSeconds !== session.toSeconds
+        )
+      : [],
   };
 
   await db.prepare(`
@@ -3568,69 +3583,106 @@ async function getAnalysisHistory(db, userUid) {
   });
 }
 
-function buildAnalysisDataIntegrity(marketData) {
+function isExpectedBrokerTradingTimestamp(timestamp, sessions, offsetSeconds) {
+  if (!Array.isArray(sessions) || !sessions.length || !Number.isFinite(offsetSeconds)) {
+    const day = new Date(timestamp * 1000).getUTCDay();
+    return day !== 0 && day !== 6;
+  }
+  const brokerDate = new Date((timestamp + offsetSeconds) * 1000);
+  const day = brokerDate.getUTCDay();
+  const seconds = brokerDate.getUTCHours() * 3600 +
+    brokerDate.getUTCMinutes() * 60 + brokerDate.getUTCSeconds();
+  const today = sessions.filter(item => item.day === day);
+  const yesterday = sessions.filter(item => item.day === ((day + 6) % 7));
+  const inSession = item => item.fromSeconds < item.toSeconds
+    ? seconds >= item.fromSeconds && seconds < item.toSeconds
+    : seconds >= item.fromSeconds || seconds < item.toSeconds;
+  return today.some(inSession) ||
+    yesterday.some(item => item.fromSeconds > item.toSeconds && seconds < item.toSeconds);
+}
+
+function buildAnalysisDataIntegrity(marketData, device = null) {
   const now = unixNow();
+  const brokerStatus = parseStatusJson(device);
+  const sessions = Array.isArray(brokerStatus.tradingSessions)
+    ? brokerStatus.tradingSessions : [];
+  const offsetSeconds = number(brokerStatus.brokerUtcOffsetSeconds);
+  const hasBrokerSessions = sessions.length > 0 && offsetSeconds !== null;
   const rows = Object.entries(marketData || {}).map(([timeframe, item]) => {
     const candles = Array.isArray(item?.candles) ? item.candles : [];
     const interval = intervalSeconds(timeframe);
-    const first = toUnixSeconds(candles[0]?.time);
-    const last = toUnixSeconds(candles.at(-1)?.time);
+    const timestamps = [...new Set(candles
+      .map(candle => toUnixSeconds(candle?.time))
+      .filter(value => value !== null))].sort((a, b) => a - b);
+    const first = timestamps.length ? timestamps[0] : null;
+    const last = timestamps.length ? timestamps[timestamps.length - 1] : null;
     const age = last === null ? null : Math.max(0, now - last);
     const coverage = first === null || last === null || !interval
-      ? 0
-      : Math.max(0, (last - first + interval) / 3600);
+      ? 0 : Math.max(0, (last - first + interval) / 3600);
 
-    // Exclude Saturday and Sunday UTC intervals from the denominator.
-    // Broker-specific daily maintenance breaks and session boundaries
-    // are deliberately not inferred without authoritative MT5 session data.
-    let expectedTradable = 0;
-    let excludedWeekendIntervals = 0;
+    let expected = 0, actual = 0, missing = 0;
+    let currentGap = null, largestGapMinutes = 0;
+    const gaps = [];
     if (first !== null && last !== null && interval && last >= first) {
       for (let timestamp = first; timestamp <= last; timestamp += interval) {
-        const day = new Date(timestamp * 1000).getUTCDay();
-        if (day === 0 || day === 6) excludedWeekendIntervals++;
-        else expectedTradable++;
+        if (!isExpectedBrokerTradingTimestamp(timestamp, sessions, offsetSeconds)) continue;
+        expected++;
+        if (timestamps.includes(timestamp)) {
+          actual++;
+          if (currentGap) {
+            const durationMinutes = round(currentGap.missingCandles * interval / 60, 1);
+            largestGapMinutes = Math.max(largestGapMinutes, durationMinutes);
+            if (gaps.length < 12) gaps.push({
+              start: new Date(currentGap.start).toISOString(),
+              end: new Date(currentGap.end).toISOString(),
+              missingCandles: currentGap.missingCandles,
+              durationMinutes
+            });
+            currentGap = null;
+          }
+        } else {
+          missing++;
+          if (!currentGap) currentGap = { start: timestamp * 1000, end: timestamp * 1000, missingCandles: 0 };
+          currentGap.end = timestamp * 1000;
+          currentGap.missingCandles++;
+        }
+      }
+      if (currentGap) {
+        const durationMinutes = round(currentGap.missingCandles * interval / 60, 1);
+        largestGapMinutes = Math.max(largestGapMinutes, durationMinutes);
+        if (gaps.length < 12) gaps.push({
+          start: new Date(currentGap.start).toISOString(),
+          end: new Date(currentGap.end).toISOString(),
+          missingCandles: currentGap.missingCandles,
+          durationMinutes
+        });
       }
     }
 
-    const uniqueCandles = new Set(
-      candles
-        .map(candle => toUnixSeconds(candle?.time))
-        .filter(timestamp => timestamp !== null && first !== null && last !== null &&
-          timestamp >= first && timestamp <= last)
-    );
-    const actualTradable = [...uniqueCandles].filter(timestamp => {
-      const day = new Date(timestamp * 1000).getUTCDay();
-      return day !== 0 && day !== 6;
-    }).length;
-
-    const continuity = expectedTradable > 0
-      ? Math.min(100, actualTradable / expectedTradable * 100)
-      : 0;
-
-    const freshnessStatus = age === null || !interval
-      ? "unavailable"
-      : age <= interval * 2
-        ? "fresh"
-        : age <= interval * 3
-          ? "aging"
-          : "stale";
-    const fresh = freshnessStatus === "fresh";
+    const continuity = expected > 0 ? Math.min(100, actual / expected * 100) : 0;
+    const freshnessStatus = age === null || !interval ? "unavailable"
+      : age <= interval * 2 ? "fresh" : age <= interval * 3 ? "aging" : "stale";
     const valid = item?.indicators?.valid === true && candles.length >= 60;
     const continuityAdequate = continuity >= 80;
-
     return {
       timeframe,
       candleCount: candles.length,
-      expectedCandleCount: expectedTradable,
-      excludedWeekendIntervals,
-      continuityMethod: "UTC weekdays; weekend intervals excluded; broker daily breaks not inferred",
+      uniqueCandleCount: timestamps.length,
+      expectedCandleCount: expected,
+      missingCandleCount: missing,
+      gapCount: gaps.length + (gaps.length === 12 && currentGap ? 1 : 0),
+      largestGapMinutes: round(largestGapMinutes, 1),
+      gaps,
+      continuityMethod: hasBrokerSessions
+        ? "MT5 broker symbol sessions with reported UTC offset"
+        : "UTC weekdays fallback; exact broker sessions not yet received",
+      brokerSessionScheduleAvailable: hasBrokerSessions,
       coverageHours: round(coverage, 2),
       latestSampleAgeSeconds: age,
       continuityPercent: round(continuity, 1),
       continuityAdequate,
       valid,
-      fresh,
+      fresh: freshnessStatus === "fresh",
       freshnessStatus,
       latestCandleTime: last
     };
@@ -3640,38 +3692,22 @@ function buildAnalysisDataIntegrity(marketData) {
   const maxCoverage = rows.length ? Math.max(...rows.map(row => row.coverageHours)) : 0;
   const ages = rows.map(row => row.latestSampleAgeSeconds).filter(value => value !== null);
   const latestAge = ages.length ? Math.max(...ages) : null;
-
   const continuityScore = rows.length
-    ? rows.reduce((sum, row) => sum + row.continuityPercent, 0) / rows.length
-    : 0;
+    ? rows.reduce((sum, row) => sum + row.continuityPercent, 0) / rows.length : 0;
   const freshnessScore = rows.length
-    ? rows.reduce((sum, row) => sum + (
-        row.freshnessStatus === "fresh" ? 100 :
-        row.freshnessStatus === "aging" ? 50 : 0
-      ), 0) / rows.length
-    : 0;
+    ? rows.reduce((sum, row) => sum + (row.freshnessStatus === "fresh" ? 100 :
+      row.freshnessStatus === "aging" ? 50 : 0), 0) / rows.length : 0;
   const validityScore = rows.length
-    ? rows.filter(row => row.valid && row.continuityAdequate).length / rows.length * 100
-    : 0;
-
-  const score = Math.round(
-    continuityScore * 0.4 +
-    freshnessScore * 0.3 +
-    validityScore * 0.3
-  );
-
+    ? rows.filter(row => row.valid && row.continuityAdequate).length / rows.length * 100 : 0;
+  const score = Math.round(continuityScore * 0.4 + freshnessScore * 0.3 + validityScore * 0.3);
   const allValid = rows.length > 0 && rows.every(row => row.valid);
   const allFresh = rows.length > 0 && rows.every(row => row.fresh);
   const allContinuous = rows.length > 0 && rows.every(row => row.continuityAdequate);
   const anyStale = rows.some(row => row.freshnessStatus === "stale");
   const anyUnavailable = rows.some(row => row.freshnessStatus === "unavailable");
-
   let dataState = "Validated · fresh";
-  if (!allValid || !allContinuous || anyStale || anyUnavailable) {
-    dataState = "Incomplete · review required";
-  } else if (!allFresh) {
-    dataState = "Aging · refresh recommended";
-  }
+  if (!allValid || !allContinuous || anyStale || anyUnavailable) dataState = "Incomplete · review required";
+  else if (!allFresh) dataState = "Aging · refresh recommended";
 
   return {
     dataIntegrity: {
@@ -3679,7 +3715,10 @@ function buildAnalysisDataIntegrity(marketData) {
       totalCandleCount: total,
       coverageHours: round(maxCoverage, 2),
       latestSampleAgeSeconds: latestAge,
-      continuityMethod: "UTC weekdays; weekend intervals excluded; broker-specific daily maintenance breaks are not inferred",
+      continuityMethod: hasBrokerSessions
+        ? "MT5-reported Exness symbol sessions; current broker UTC offset applied"
+        : "UTC weekday fallback until MT5 session telemetry is received",
+      brokerSessionScheduleAvailable: hasBrokerSessions,
       priceAlignment: allValid
         ? "OHLC checks passed; cross-timeframe price parity is not inferred"
         : "One or more timeframes need valid candle data",
@@ -3691,8 +3730,8 @@ function buildAnalysisDataIntegrity(marketData) {
   };
 }
 
-function evaluateExecutionDataQuality(marketData) {
-  const integrity = buildAnalysisDataIntegrity(marketData);
+function evaluateExecutionDataQuality(marketData, device = null) {
+  const integrity = buildAnalysisDataIntegrity(marketData, device);
   const rows = integrity.dataIntegrity.timeframes || [];
   const required = STRATEGY_TIMEFRAMES;
   const failures = [];
@@ -3733,38 +3772,62 @@ function evaluateExecutionDataQuality(marketData) {
 }
 
 async function automationDataQualityDiagnosticRoute(request, env) {
-  // Read-only diagnostic: never evaluates a trade, calls Gemini, or creates a command.
   const user = await requireUser(request);
   const db = requireDatabase(env);
   const device = await getLatestDevice(db, user.uid);
-
-  if (!device) {
-    return errorResponse("No paired MT5 device found.", 404);
-  }
+  if (!device) return errorResponse("No paired MT5 device found.", 404);
 
   const marketData = {};
   for (const timeframe of STRATEGY_TIMEFRAMES) {
-    marketData[timeframe] = await getBrokerMarketData(
-      db,
-      device,
-      timeframe,
-      MAX_ANALYSIS_CANDLES
-    );
+    marketData[timeframe] = await getBrokerMarketData(db, device, timeframe, MAX_ANALYSIS_CANDLES);
+  }
+  const quality = evaluateExecutionDataQuality(marketData, device);
+  const connection = getBrokerConnectionStatus(device);
+  const healthAlerts = [];
+  if (!connection.connected) healthAlerts.push({ severity: "critical", code: "MT5_DISCONNECTED", message: connection.reason || "MT5 heartbeat is not current." });
+  if (!connection.quoteFresh) healthAlerts.push({ severity: "warning", code: "QUOTE_STALE", message: "Broker quote is stale or unavailable." });
+  for (const row of quality.dataIntegrity.timeframes) {
+    if (row.freshnessStatus === "stale" || row.freshnessStatus === "unavailable") {
+      healthAlerts.push({ severity: "critical", code: "CANDLE_DATA_STALE", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " candle feed is " + row.freshnessStatus + "." });
+    } else if (row.freshnessStatus === "aging") {
+      healthAlerts.push({ severity: "warning", code: "CANDLE_DATA_AGING", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " candle feed is aging." });
+    }
+    if (row.continuityPercent < 80) {
+      healthAlerts.push({ severity: "warning", code: "CONTINUITY_BELOW_80", timeframe: row.timeframe, message: row.timeframe.toUpperCase() + " continuity is " + row.continuityPercent + "%." });
+    }
   }
 
-  const quality = evaluateExecutionDataQuality(marketData);
+  const status = parseStatusJson(device);
+  const metrics = getBrokerMetrics(device);
+  const settings = await getBotSettings(db, user.uid);
+  const automationEnabled = number(settings.automation_enabled, 0) === 1;
+  const checks = [
+    { name: "Account type", pass: validateDemoAccount(device), detail: validateDemoAccount(device) ? "Verified Exness DEMO" : "Exness DEMO verification failed" },
+    { name: "Execution mode", pass: String(settings.execution_mode || "").toUpperCase() === "DEMO", detail: String(settings.execution_mode || "unset").toUpperCase() },
+    { name: "Automation switch", pass: !automationEnabled, detail: automationEnabled ? "ON — currently not safety-locked" : "OFF — safety lock active" },
+    { name: "MT5 heartbeat", pass: connection.connected, detail: connection.connected ? "Connected" : connection.reason },
+    { name: "Live quote", pass: connection.quoteFresh, detail: connection.quoteFresh ? "Fresh" : "Stale or unavailable" },
+    { name: "Terminal/account/symbol permissions", pass: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed, detail: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed ? "All permissions reported enabled" : "One or more permissions disabled" },
+    { name: "Live spread", pass: metrics.spreadPoints !== null && metrics.spreadPoints <= MAX_SPREAD_POINTS, detail: metrics.spreadPoints === null ? "Missing" : metrics.spreadPoints + " points; limit " + MAX_SPREAD_POINTS },
+    { name: "M5/M15/M30 data quality", pass: quality.approved, detail: quality.approved ? "All required timeframes valid, fresh and >=80%" : quality.failures.join(" ") },
+    { name: "Broker session telemetry", pass: Array.isArray(status.tradingSessions) && status.tradingSessions.length > 0 && number(status.brokerUtcOffsetSeconds) !== null, detail: Array.isArray(status.tradingSessions) && status.tradingSessions.length ? "MT5 session schedule received" : "Waiting for MT5 session telemetry" },
+    { name: "DEMO-only policy", pass: true, detail: "Worker policy remains DEMO_ONLY; real-account execution is rejected" }
+  ];
+
   return json({
     success: true,
     diagnosticOnly: true,
     readOnly: true,
-    symbol: SYMBOL,
-    execution: quality.approved ? "PASS_DIAGNOSTIC_ONLY" : "BLOCKED_DATA_QUALITY",
     approvedForTrading: false,
-    requiredContinuityPercent: 80,
-    failures: quality.failures,
+    executionPermission: "NOT_GRANTED",
+    symbol: SYMBOL,
+    healthAlerts,
+    safetyAudit: { checks, allChecksPass: checks.every(check => check.pass), automationEnabled },
     dataIntegrity: quality.dataIntegrity,
     dataQualityScore: quality.dataQualityScore,
-    note: "This endpoint never evaluates a trade or creates a trade command.",
+    failures: quality.failures,
+    requiredContinuityPercent: 80,
+    note: "Read-only audit. It never evaluates a trade or creates a trade command.",
     strategyVersion: STRATEGY_VERSION,
     timestamp: isoNow()
   });
@@ -3805,7 +3868,7 @@ async function analyzeRoute(request, env) {
       : null;
 
   const marketStatus = getMarketSessionStatus(device, marketData);
-  const integrity = buildAnalysisDataIntegrity(marketData);
+  const integrity = buildAnalysisDataIntegrity(marketData, device);
   const result = {
     success: true,
     symbol: SYMBOL,
