@@ -519,6 +519,7 @@ td{font-family:"DM Mono";font-size:10px}
     <div class="card-head">
       <h3>Gold AI Intelligence</h3>
       <button class="btn gold" id="runAIBtn">Generate AI Assessment</button>
+      <button class="btn" id="runDataQualityDiagnosticBtn" type="button">Test 80% Safety Gate</button>
     </div>
 
     <p class="help" style="margin:0 0 15px">
@@ -526,6 +527,9 @@ td{font-family:"DM Mono";font-size:10px}
     </p>
 
     <div id="aiOutput" class="ai-output">No AI assessment has been generated yet.</div>
+    <div id="dataQualityDiagnosticOutput" class="ai-output" style="margin-top:12px">
+      80% safety-gate diagnostic has not been run. This test is read-only and cannot place an order.
+    </div>
     <div id="aiIntegrityVisual" class="integrity-visual" aria-live="polite">
       <div class="integrity-visual-head"><div class="integrity-visual-title">DATA QUALITY MAP</div><span class="integrity-state">Waiting for assessment</span></div>
       <p class="integrity-explain">Generate an assessment to see timeframe freshness, candle continuity and data-quality status visualized here.</p>
@@ -2480,6 +2484,42 @@ $("runAIBtn").addEventListener("click",async()=>{
 
     setText("aiModel","Unavailable");
 
+  }finally{
+    button.disabled=false;
+  }
+});
+
+/* READ-ONLY 80% AUTOMATION DATA-QUALITY DIAGNOSTIC */
+$("runDataQualityDiagnosticBtn").addEventListener("click",async()=>{
+  const button=$("runDataQualityDiagnosticBtn");
+  const output=$("dataQualityDiagnosticOutput");
+  button.disabled=true;
+  output.textContent="Checking M5, M15 and M30 data quality. This diagnostic cannot place an order.";
+  try{
+    const result=await authenticatedRequest("/api/automation/data-quality");
+    const rows=result.dataIntegrity?.timeframes||[];
+    const lines=[
+      "DIAGNOSTIC ONLY — NO TRADE PERMISSION",
+      "Execution gate: "+String(result.execution||"UNKNOWN"),
+      "Approved for trading: NO",
+      "Required continuity: "+String(result.requiredContinuityPercent)+"%"
+    ];
+    rows.forEach(row=>{
+      lines.push(
+        String(row.timeframe||"TF").toUpperCase()+": "+
+        String(row.continuityPercent??"—")+"% continuity; "+
+        String(row.freshnessStatus||"freshness unknown")+"; "+
+        (row.valid?"valid":"invalid")
+      );
+    });
+    if(Array.isArray(result.failures)&&result.failures.length){
+      lines.push("BLOCK REASONS:");
+      result.failures.forEach(reason=>lines.push("• "+reason));
+    }
+    lines.push("This diagnostic is read-only. No trade command was created.");
+    output.textContent=lines.join("\n");
+  }catch(error){
+    output.textContent="Diagnostic failed: "+error.message;
   }finally{
     button.disabled=false;
   }
