@@ -1353,7 +1353,13 @@ function getBrokerMetrics(device) {
       number(status.accountTradeAllowed, 0) === 1,
     terminalConnected:
       status.terminalConnected === true ||
-      number(status.terminalConnected, 0) === 1
+      number(status.terminalConnected, 0) === 1,
+    terminalTradeAllowed:
+      status.terminalTradeAllowed === true ||
+      number(status.terminalTradeAllowed, 0) === 1,
+    eaExecutionEnabled:
+      status.eaExecutionEnabled === true ||
+      number(status.eaExecutionEnabled, 0) === 1
   };
 }
 
@@ -2559,6 +2565,8 @@ async function mt5Heartbeat(request, env) {
     accountTradeAllowed: body.accountTradeAllowed === true,
     symbolTradeAllowed: body.symbolTradeAllowed === true,
     terminalConnected: body.terminalConnected === true,
+    terminalTradeAllowed: body.terminalTradeAllowed === true,
+    eaExecutionEnabled: body.eaExecutionEnabled === true,
     brokerCompany: String(body.company || body.broker || "Exness").slice(0, 100),
     brokerServer: String(body.server || "").slice(0, 100),
     accountLogin: String(body.accountLogin || "").slice(0, 40),
@@ -3852,7 +3860,8 @@ async function automationDataQualityDiagnosticRoute(request, env) {
     { name: "Automation switch", pass: !automationEnabled, detail: automationEnabled ? "ON — safety lock is not active" : "OFF — safety lock active" },
     { name: "MT5 heartbeat", pass: connection.connected, detail: connection.connected ? "Connected" : connection.reason },
     { name: "Live quote", pass: connection.quoteFresh, detail: connection.quoteFresh ? "Fresh" : "Stale or unavailable" },
-    { name: "Terminal/account/symbol permissions", pass: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed, detail: metrics.terminalConnected && metrics.accountTradeAllowed && metrics.symbolTradeAllowed ? "All permissions enabled" : "One or more permissions disabled" },
+    { name: "Terminal/account/symbol permissions", pass: metrics.terminalConnected && metrics.terminalTradeAllowed && metrics.accountTradeAllowed && metrics.symbolTradeAllowed, detail: metrics.terminalConnected && metrics.terminalTradeAllowed && metrics.accountTradeAllowed && metrics.symbolTradeAllowed ? "All permissions enabled" : "One or more permissions disabled" },
+    { name: "EA local execution switch", pass: !metrics.eaExecutionEnabled, detail: metrics.eaExecutionEnabled ? "ON — local execution safety lock is not active" : "OFF — local execution safety lock active" },
     { name: "Live spread", pass: metrics.spreadPoints !== null && metrics.spreadPoints <= MAX_SPREAD_POINTS, detail: metrics.spreadPoints === null ? "Missing" : metrics.spreadPoints + " points; limit " + MAX_SPREAD_POINTS },
     { name: "M5/M15/M30 data quality", pass: quality.approved, detail: quality.approved ? "All required timeframes valid, fresh and >=80%" : quality.failures.join(" ") },
     { name: "Broker trading session", pass: sessionOpen === true, detail: sessionOpen === null ? "Waiting for MT5 session telemetry" : sessionOpen ? "Inside reported MT5 trading session" : "Outside reported MT5 trading session" },
@@ -3861,6 +3870,8 @@ async function automationDataQualityDiagnosticRoute(request, env) {
     { name: "Active command lock", pass: !activeCommand, detail: activeCommand ? "An active command exists" : "No active command" },
     { name: "Five-minute cooldown", pass: !recentCommand, detail: recentCommand ? "Cooldown is active" : "No recent command in cooldown window" },
     { name: "Aggregate open risk", pass: aggregate.valid && aggregateCap !== null && aggregate.totalRisk <= aggregateCap, detail: aggregate.valid ? aggregate.totalRisk + " risk; ceiling " + round(aggregateCap, 2) : aggregate.reason },
+    { name: "Strategy candidate and minimum R:R", pass: false, detail: "Not evaluated by this read-only audit; requires a fresh strategy assessment." },
+    { name: "Gemini confirmation", pass: false, detail: "Not evaluated by this read-only audit; no AI trade approval is requested." },
     { name: "DEMO-only policy", pass: true, detail: "Worker rejects REAL-account execution" }
   ];
 
