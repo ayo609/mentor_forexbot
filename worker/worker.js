@@ -3709,6 +3709,44 @@ function evaluateExecutionDataQuality(marketData) {
   };
 }
 
+async function automationDataQualityDiagnosticRoute(request, env) {
+  // Read-only diagnostic: never evaluates a trade, calls Gemini, or creates a command.
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+  const device = await getLatestDevice(db, user.uid);
+
+  if (!device) {
+    return errorResponse("No paired MT5 device found.", 404);
+  }
+
+  const marketData = {};
+  for (const timeframe of STRATEGY_TIMEFRAMES) {
+    marketData[timeframe] = await getBrokerMarketData(
+      db,
+      device,
+      timeframe,
+      500
+    );
+  }
+
+  const quality = evaluateExecutionDataQuality(marketData);
+  return json({
+    success: true,
+    diagnosticOnly: true,
+    readOnly: true,
+    symbol: SYMBOL,
+    execution: quality.approved ? "PASS_DIAGNOSTIC_ONLY" : "BLOCKED_DATA_QUALITY",
+    approvedForTrading: false,
+    requiredContinuityPercent: 80,
+    failures: quality.failures,
+    dataIntegrity: quality.dataIntegrity,
+    dataQualityScore: quality.dataQualityScore,
+    note: "This endpoint never evaluates a trade or creates a trade command.",
+    strategyVersion: STRATEGY_VERSION,
+    timestamp: isoNow()
+  });
+}
+
 async function analyzeRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -4085,6 +4123,10 @@ async function handleRequest(request, env) {
 
     if (method === "GET" && path === "/api/analysis/history") {
       return historyRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/automation/data-quality") {
+      return automationDataQualityDiagnosticRoute(request, env);
     }
 
     if (method === "POST" && path === "/api/automation/run") {
