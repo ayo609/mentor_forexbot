@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#080d18">
 <title>mentor_forexbot | Gold Intelligence Terminal</title>
-<!-- Dashboard automation-control release: v1.81 (Worker v1.74 / EA v1.73) -->
+<!-- Dashboard readable-analysis release: v1.82 (Worker v1.76 / EA v1.75) -->
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2229,6 +2229,70 @@ $("copyPlanBtn").addEventListener("click",async()=>{
   }
 });
 
+/* PLAIN-ENGLISH MARKET EXPLANATION */
+function explainAnalysisInEnglish(result){
+  const lines=[];
+  const marketData=result?.marketData||{};
+  const timeframes=["5m","15m","30m"];
+  const signal=String(result?.signal||"WAIT").toUpperCase();
+  const trend=String(result?.trend||"UNKNOWN").toUpperCase();
+  const reason=String(result?.reason||result?.candidate?.reason||"No detailed reason was supplied.");
+  const explainReason=()=>{
+    const lower=reason.toLowerCase();
+    if(lower.includes("rsi")&&lower.includes("sell")){
+      return "The market is generally moving downward, but the 15-minute RSI does not meet the strategy's permitted conditions for a SELL. The bot is waiting rather than forcing an entry.";
+    }
+    if(lower.includes("rsi")&&lower.includes("buy")){
+      return "The market may show buying pressure, but the RSI does not meet the strategy's permitted conditions for a BUY. The bot is waiting for its required confirmation.";
+    }
+    if(lower.includes("spread")){
+      return "The difference between the broker's buy and sell prices is above the strategy's allowed limit. The bot is blocking a trade until the spread is acceptable.";
+    }
+    if(lower.includes("candle")||lower.includes("engulfing")||lower.includes("structure")){
+      return "The required candle confirmation is missing. The bot is waiting for price action to confirm the setup.";
+    }
+    if(lower.includes("fresh")||lower.includes("stale")||lower.includes("data")){
+      return "The market data does not currently meet the bot's data-quality or freshness requirements. The bot is waiting for reliable data.";
+    }
+    return reason;
+  };
+  lines.push("GOLD MARKET EXPLANATION");
+  lines.push("Instrument: XAUUSDm");
+  lines.push("Overall direction: "+(trend==="BEARISH"?"The market is showing downward pressure.":trend==="BULLISH"?"The market is showing upward pressure.":"The direction is not yet clear."));
+  lines.push("Bot decision: "+(signal==="WAIT"?"WAIT — no trade setup has been approved.":signal==="BUY"?"BUY setup detected — this is an analysis result, not permission to execute.":signal==="SELL"?"SELL setup detected — this is an analysis result, not permission to execute.":signal));
+  lines.push("");
+  lines.push("WHY THE BOT MADE THIS DECISION");
+  lines.push(explainReason());
+  lines.push("");
+  lines.push("TIMEFRAME CHECK");
+  for(const tf of timeframes){
+    const indicators=marketData[tf]?.indicators;
+    if(!indicators){lines.push(tf.toUpperCase()+": No validated reading supplied.");continue;}
+    const direction=String(indicators.trend||"UNKNOWN").toUpperCase();
+    const structure=String(indicators.structure?.direction||"UNKNOWN").toUpperCase();
+    const rsi=Number(indicators.rsi14);
+    const rsiText=Number.isFinite(rsi)?rsi.toFixed(2):"not supplied";
+    const trendText=direction==="BEARISH"?"downward":direction==="BULLISH"?"upward":"unclear";
+    const structureText=structure==="BEARISH"?"bearish":structure==="BULLISH"?"bullish":"not confirmed";
+    lines.push(tf.toUpperCase()+": "+trendText+" trend; RSI "+rsiText+"; candle structure "+structureText+".");
+  }
+  const spreads=timeframes.map(tf=>({tf,value:Number(marketData[tf]?.indicators?.latestSpread)})).filter(x=>Number.isFinite(x.value));
+  if(spreads.length){
+    const high=spreads.filter(x=>x.value>100);
+    lines.push("");
+    lines.push("SPREAD CHECK");
+    lines.push(high.length?high.map(x=>x.tf.toUpperCase()+" spread is "+x.value+" points, above the configured 100-point limit.").join(" "):"Reported spreads are within the configured 100-point limit.");
+  }
+  lines.push("");
+  lines.push("SAFETY STATUS");
+  lines.push("Trade execution: "+(result?.executionAllowed===true?"The response reports execution allowed, but this dashboard remains analysis-only.":"Not allowed. No order will be placed from this assessment."));
+  lines.push("Mode: "+String(result?.executionMode||"DEMO_ONLY"));
+  lines.push("Strategy version: "+String(result?.strategyVersion||"Not supplied"));
+  lines.push("");
+  lines.push("In simple terms: the bot is checking several conditions together. If even one required condition fails, it waits instead of opening a trade.");
+  return lines.join("\n");
+}
+
 /* GEMINI AI */
 $("runAIBtn").addEventListener("click",async()=>{
   const button=$("runAIBtn");
@@ -2273,17 +2337,7 @@ $("runAIBtn").addEventListener("click",async()=>{
       throw new Error(result?.error||"Analysis endpoint returned no assessment.");
     }
 
-    $("aiOutput").textContent=JSON.stringify({
-      symbol:result.symbol,
-      signal:result.signal,
-      trend:result.trend,
-      reason:result.reason,
-      candidate:result.candidate,
-      marketData:result.marketData,
-      executionAllowed:result.executionAllowed,
-      executionMode:result.executionMode,
-      strategyVersion:result.strategyVersion
-    },null,2);
+    $("aiOutput").textContent=explainAnalysisInEnglish(result);
 
     setText("aiModel","Worker technical analysis");
     setText("aiFallback","Not applicable");
