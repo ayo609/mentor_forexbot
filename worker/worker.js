@@ -2280,7 +2280,7 @@ async function runAutomatedTradingCycle(env, userUid, device) {
 
   // Recheck immediately before queuing: AI/risk processing may have taken
   // long enough for one or more timeframe samples to become stale.
-  const finalQuality = evaluateExecutionDataQuality(marketData);
+  const finalQuality = evaluateExecutionDataQuality(marketData, device);
   if (!finalQuality.approved) {
     return {
       success: true,
@@ -3811,7 +3811,13 @@ async function automationDataQualityDiagnosticRoute(request, env) {
   const maxPositions = clamp(Math.floor(number(settings.max_open_positions, DEFAULT_SETTINGS.max_open_positions)), 1, MAX_OPEN_POSITIONS);
   const dailyLimit = clamp(number(settings.daily_loss_limit_percent, DEFAULT_SETTINGS.daily_loss_limit_percent), 0.1, MAX_DAILY_LOSS_PERCENT);
   const equity = number(device.account_equity);
-  const dailyRecord = await getOrCreateDailyRisk(db, device);
+  // Read-only lookup: never create or update a daily-risk row from this audit.
+  const dailyRecord = await db.prepare(`
+    SELECT starting_equity, current_equity
+    FROM bot_daily_risk
+    WHERE user_uid = ? AND device_id = ? AND trading_day = ?
+    LIMIT 1
+  `).bind(device.user_uid, device.id, utcTradingDay()).first();
   const daily = calculateDailyDrawdown(dailyRecord, equity);
   const openPositions = await countOpenTradeReports(db, device);
   const activeCommand = await hasActiveCommand(db, device);
