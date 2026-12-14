@@ -531,10 +531,18 @@ function getMarketSessionStatus(device, marketData = {}) {
     const latest = number(item?.indicators?.latestCandleTime);
     const interval = intervalSeconds(timeframe);
     const ageSeconds = latest === null ? null : Math.max(0, unixNow() - latest);
+    const freshnessStatus = ageSeconds === null || interval === null
+      ? "unavailable"
+      : ageSeconds <= interval * 2
+        ? "fresh"
+        : ageSeconds <= interval * 3
+          ? "aging"
+          : "stale";
     timeframeFreshness[timeframe] = {
       latestCandleTime: latest === null ? null : new Date(latest * 1000).toISOString(),
       ageSeconds,
-      fresh: ageSeconds !== null && interval !== null && ageSeconds <= interval * 3
+      freshnessStatus,
+      fresh: freshnessStatus === "fresh"
     };
   }
 
