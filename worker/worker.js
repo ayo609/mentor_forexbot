@@ -1742,11 +1742,12 @@ async function evaluateTradeRisk({
     !metrics.symbolTradeAllowed ||
     !metrics.accountTradeAllowed ||
     !metrics.terminalConnected ||
-    !metrics.terminalTradeAllowed
+    !metrics.terminalTradeAllowed ||
+    !metrics.eaExecutionEnabled
   ) {
     return {
       approved: false,
-      reason: "Terminal, account or symbol trading permission is disabled."
+      reason: "Terminal, account, symbol or EA-local execution permission is disabled."
     };
   }
 
@@ -2188,7 +2189,8 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   if (!preflightMetrics.symbolTradeAllowed ||
       !preflightMetrics.accountTradeAllowed ||
       !preflightMetrics.terminalConnected ||
-      !preflightMetrics.terminalTradeAllowed) {
+      !preflightMetrics.terminalTradeAllowed ||
+      !preflightMetrics.eaExecutionEnabled) {
     return { success: true, signal: "WAIT", execution: "BLOCKED",
       reason: "Terminal, account or symbol trading permission is disabled." };
   }
