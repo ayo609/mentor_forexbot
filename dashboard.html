@@ -2297,7 +2297,7 @@ function explainAnalysisInEnglish(result){
   lines.push("Coverage: "+(Number.isFinite(Number(integrity.coverageHours))?Number(integrity.coverageHours).toFixed(2)+" hours":"Not supplied")+". Latest sample age: "+(Number.isFinite(Number(integrity.latestSampleAgeSeconds))?Math.round(Number(integrity.latestSampleAgeSeconds))+" seconds":"Not supplied")+".");
   if(Array.isArray(integrity.timeframes)){
     for(const item of integrity.timeframes){
-      lines.push(String(item.timeframe||"").toUpperCase()+": "+item.candleCount+" candles; "+item.coverageHours+" hours; "+(item.fresh?"fresh":"stale / unavailable")+"; continuity "+item.continuityPercent+"%.");
+      lines.push(String(item.timeframe||"").toUpperCase()+": "+item.candleCount+" candles; "+item.coverageHours+" hours; "+((item.freshnessStatus|| (item.fresh?"fresh":"stale / unavailable")))+"; continuity "+item.continuityPercent+"%.");
     }
   }
   const status=result?.marketStatus||{};
