@@ -2209,15 +2209,23 @@ async function runAutomatedTradingCycle(env, userUid, device) {
       timeframe,
       500
     );
+  }
 
-    if (!marketData[timeframe].indicators.valid) {
-      return {
-        success: true,
-        signal: "WAIT",
-        execution: "BLOCKED",
-        reason: marketData[timeframe].indicators.reason
-      };
-    }
+  // Hard execution gate: every required timeframe must be valid, fresh,
+  // and at least 80% continuous before strategy evaluation can proceed.
+  const initialQuality = evaluateExecutionDataQuality(marketData);
+  if (!initialQuality.approved) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED_DATA_QUALITY",
+      reason: "Execution blocked: all required timeframes must be valid, fresh and at least 80% continuous. " +
+        initialQuality.failures.join(" "),
+      dataIntegrity: initialQuality.dataIntegrity,
+      dataQualityScore: initialQuality.dataQualityScore,
+      requiredContinuityPercent: 80,
+      strategyVersion: STRATEGY_VERSION
+    };
   }
 
   const candidate = buildTechnicalCandidate(marketData);
@@ -2267,6 +2275,23 @@ async function runAutomatedTradingCycle(env, userUid, device) {
       signal: "WAIT",
       execution: "BLOCKED_BY_RISK",
       reason: risk.reason
+    };
+  }
+
+  // Recheck immediately before queuing: AI/risk processing may have taken
+  // long enough for one or more timeframe samples to become stale.
+  const finalQuality = evaluateExecutionDataQuality(marketData);
+  if (!finalQuality.approved) {
+    return {
+      success: true,
+      signal: "WAIT",
+      execution: "BLOCKED_DATA_QUALITY",
+      reason: "Final execution data-quality check failed. " +
+        finalQuality.failures.join(" "),
+      dataIntegrity: finalQuality.dataIntegrity,
+      dataQualityScore: finalQuality.dataQualityScore,
+      requiredContinuityPercent: 80,
+      strategyVersion: STRATEGY_VERSION
     };
   }
 
@@ -3640,6 +3665,47 @@ function buildAnalysisDataIntegrity(marketData) {
       timeframes: rows
     },
     dataQualityScore: score
+  };
+}
+
+function evaluateExecutionDataQuality(marketData) {
+  const integrity = buildAnalysisDataIntegrity(marketData);
+  const rows = integrity.dataIntegrity.timeframes || [];
+  const required = STRATEGY_TIMEFRAMES;
+  const failures = [];
+
+  for (const timeframe of required) {
+    const row = rows.find(item =>
+      String(item.timeframe).toLowerCase() === timeframe
+    );
+
+    if (!row) {
+      failures.push(`${timeframe.toUpperCase()}: timeframe data is missing.`);
+      continue;
+    }
+
+    if (!row.valid) {
+      failures.push(`${timeframe.toUpperCase()}: candle data failed validation.`);
+    }
+
+    if (!row.fresh || row.freshnessStatus !== "fresh") {
+      failures.push(
+        `${timeframe.toUpperCase()}: data is ${row.freshnessStatus}; fresh data is required.`
+      );
+    }
+
+    if (!row.continuityAdequate || row.continuityPercent < 80) {
+      failures.push(
+        `${timeframe.toUpperCase()}: continuity is ${row.continuityPercent}% (minimum 80%).`
+      );
+    }
+  }
+
+  return {
+    approved: failures.length === 0,
+    failures,
+    dataIntegrity: integrity.dataIntegrity,
+    dataQualityScore: integrity.dataQualityScore
   };
 }
 
