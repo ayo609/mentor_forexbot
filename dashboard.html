@@ -520,6 +520,7 @@ td{font-family:"DM Mono";font-size:10px}
       <h3>Gold AI Intelligence</h3>
       <button class="btn gold" id="runAIBtn">Generate AI Assessment</button>
       <button class="btn" id="runDataQualityDiagnosticBtn" type="button">Test 80% Safety Gate</button>
+      <button class="btn" id="runSystemAuditBtn" type="button">Run Full Safety Audit</button>
     </div>
 
     <p class="help" style="margin:0 0 15px">
@@ -529,6 +530,9 @@ td{font-family:"DM Mono";font-size:10px}
     <div id="aiOutput" class="ai-output">No AI assessment has been generated yet.</div>
     <div id="dataQualityDiagnosticOutput" class="ai-output" style="margin-top:12px">
       80% safety-gate diagnostic has not been run. This test is read-only and cannot place an order.
+    </div>
+    <div id="systemAuditOutput" class="ai-output" style="margin-top:12px">
+      Full safety audit has not been run. This audit is read-only and never grants trade permission.
     </div>
     <div id="aiIntegrityVisual" class="integrity-visual" aria-live="polite">
       <div class="integrity-visual-head"><div class="integrity-visual-title">DATA QUALITY MAP</div><span class="integrity-state">Waiting for assessment</span></div>
@@ -2520,6 +2524,47 @@ $("runDataQualityDiagnosticBtn").addEventListener("click",async()=>{
     output.textContent=lines.join("\n");
   }catch(error){
     output.textContent="Diagnostic failed: "+error.message;
+  }finally{
+    button.disabled=false;
+  }
+});
+
+$("runSystemAuditBtn").addEventListener("click",async()=>{
+  const button=$("runSystemAuditBtn");
+  const output=$("systemAuditOutput");
+  button.disabled=true;
+  output.textContent="Running read-only data-health and execution-safety audit...";
+  try{
+    const result=await authenticatedRequest("/api/automation/data-quality");
+    const lines=[
+      "FULL SYSTEM AUDIT — READ ONLY",
+      "Trade permission: NOT GRANTED",
+      "DEMO_ONLY policy: enforced",
+      "Automation switch: "+(result.safetyAudit?.automationEnabled?"ON":"OFF")
+    ];
+    (result.safetyAudit?.checks||[]).forEach(check=>{
+      lines.push((check.pass?"PASS":"BLOCK")+": "+check.name+" — "+check.detail);
+    });
+    if((result.healthAlerts||[]).length){
+      lines.push("DATA-HEALTH ALERTS:");
+      result.healthAlerts.forEach(alert=>lines.push(alert.severity.toUpperCase()+": "+alert.message));
+    }else{
+      lines.push("DATA-HEALTH ALERTS: none detected by this check.");
+    }
+    (result.dataIntegrity?.timeframes||[]).forEach(row=>{
+      lines.push(
+        row.timeframe.toUpperCase()+": "+row.continuityPercent+"% continuity; "+
+        row.missingCandleCount+" missing expected candles; "+
+        row.gapCount+" reported gaps; largest "+row.largestGapMinutes+" min."
+      );
+      (row.gaps||[]).forEach(gap=>lines.push(
+        "  Gap: "+gap.start+" → "+gap.end+" ("+gap.missingCandles+" candles)"
+      ));
+    });
+    lines.push("No trade command was created. Passing checks do not authorize trading.");
+    output.textContent=lines.join("\n");
+  }catch(error){
+    output.textContent="System audit failed: "+error.message;
   }finally{
     button.disabled=false;
   }
