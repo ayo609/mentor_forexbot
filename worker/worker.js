@@ -1735,7 +1735,8 @@ async function evaluateTradeRisk({
   if (
     !metrics.symbolTradeAllowed ||
     !metrics.accountTradeAllowed ||
-    !metrics.terminalConnected
+    !metrics.terminalConnected ||
+    !metrics.terminalTradeAllowed
   ) {
     return {
       approved: false,
@@ -2169,7 +2170,8 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   const preflightMetrics = getBrokerMetrics(device);
   if (!preflightMetrics.symbolTradeAllowed ||
       !preflightMetrics.accountTradeAllowed ||
-      !preflightMetrics.terminalConnected) {
+      !preflightMetrics.terminalConnected ||
+      !preflightMetrics.terminalTradeAllowed) {
     return { success: true, signal: "WAIT", execution: "BLOCKED",
       reason: "Terminal, account or symbol trading permission is disabled." };
   }
