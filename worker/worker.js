@@ -3535,6 +3535,70 @@ async function getAnalysisHistory(db, userUid) {
   });
 }
 
+function buildAnalysisDataIntegrity(marketData) {
+  const now = unixNow();
+  const rows = Object.entries(marketData || {}).map(([timeframe, item]) => {
+    const candles = Array.isArray(item?.candles) ? item.candles : [];
+    const interval = intervalSeconds(timeframe);
+    const first = candles[0]?.time ?? null;
+    const last = candles.at(-1)?.time ?? null;
+    const age = last === null ? null : Math.max(0, now - last);
+    const coverage = first === null || last === null || !interval
+      ? 0
+      : Math.max(0, (last - first + interval) / 3600);
+    const expected = first === null || last === null || !interval
+      ? 0
+      : Math.floor((last - first) / interval) + 1;
+    const continuity = expected > 0
+      ? Math.min(100, candles.length / expected * 100)
+      : 0;
+    const fresh = age !== null && interval !== null && age <= interval * 2;
+    const valid = item?.indicators?.valid === true && candles.length >= 60;
+    return {
+      timeframe,
+      candleCount: candles.length,
+      expectedCandleCount: expected,
+      coverageHours: round(coverage, 2),
+      latestSampleAgeSeconds: age,
+      continuityPercent: round(continuity, 1),
+      valid,
+      fresh,
+      latestCandleTime: last
+    };
+  });
+  const total = rows.reduce((sum, row) => sum + row.candleCount, 0);
+  const completed = rows.filter(row => row.valid).length;
+  const maxCoverage = rows.length ? Math.max(...rows.map(row => row.coverageHours)) : 0;
+  const ages = rows.map(row => row.latestSampleAgeSeconds).filter(value => value !== null);
+  const latestAge = ages.length ? Math.max(...ages) : null;
+  const continuity = rows.length
+    ? rows.reduce((sum, row) => sum + row.continuityPercent, 0) / rows.length
+    : 0;
+  const freshness = rows.length
+    ? rows.filter(row => row.fresh).length / rows.length * 100
+    : 0;
+  const validity = rows.length
+    ? rows.filter(row => row.valid).length / rows.length * 100
+    : 0;
+  const score = Math.round(continuity * 0.4 + freshness * 0.3 + validity * 0.3);
+  const allValid = rows.length > 0 && rows.every(row => row.valid);
+  const allFresh = rows.length > 0 && rows.every(row => row.fresh);
+  return {
+    dataIntegrity: {
+      completedCandleCount: rows.reduce((sum, row) => sum + (row.valid ? row.candleCount : 0), 0),
+      totalCandleCount: total,
+      coverageHours: round(maxCoverage, 2),
+      latestSampleAgeSeconds: latestAge,
+      priceAlignment: allValid
+        ? "OHLC checks passed; cross-timeframe price parity is not inferred"
+        : "One or more timeframes need valid candle data",
+      dataState: allValid && allFresh ? "Validated · fresh" : allValid ? "Validated · stale data" : "Incomplete · review required",
+      timeframes: rows
+    },
+    dataQualityScore: score
+  };
+}
+
 async function analyzeRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -3570,12 +3634,15 @@ async function analyzeRoute(request, env) {
       : null;
 
   const marketStatus = getMarketSessionStatus(device, marketData);
+  const integrity = buildAnalysisDataIntegrity(marketData);
   const result = {
     success: true,
     symbol: SYMBOL,
     timeframe: "15m",
     marketStatus,
     dataFreshness: marketStatus.timeframes,
+    dataIntegrity: integrity.dataIntegrity,
+    dataQualityScore: integrity.dataQualityScore,
     signal: candidate.signal,
     trend: primaryIndicators.valid ? primaryIndicators.trend : "UNKNOWN",
     reason: candidate.reason,
