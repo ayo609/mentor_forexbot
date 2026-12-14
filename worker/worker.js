@@ -2207,7 +2207,7 @@ async function runAutomatedTradingCycle(env, userUid, device) {
       db,
       device,
       timeframe,
-      500
+      MAX_ANALYSIS_CANDLES
     );
   }
 
@@ -3579,14 +3579,35 @@ function buildAnalysisDataIntegrity(marketData) {
     const coverage = first === null || last === null || !interval
       ? 0
       : Math.max(0, (last - first + interval) / 3600);
-    const expected = first === null || last === null || !interval
-      ? 0
-      : Math.floor((last - first) / interval) + 1;
-    const continuity = expected > 0
-      ? Math.min(100, candles.length / expected * 100)
+
+    // Exclude Saturday and Sunday UTC intervals from the denominator.
+    // Broker-specific daily maintenance breaks and session boundaries
+    // are deliberately not inferred without authoritative MT5 session data.
+    let expectedTradable = 0;
+    let excludedWeekendIntervals = 0;
+    if (first !== null && last !== null && interval && last >= first) {
+      for (let timestamp = first; timestamp <= last; timestamp += interval) {
+        const day = new Date(timestamp * 1000).getUTCDay();
+        if (day === 0 || day === 6) excludedWeekendIntervals++;
+        else expectedTradable++;
+      }
+    }
+
+    const uniqueCandles = new Set(
+      candles
+        .map(candle => toUnixSeconds(candle?.time))
+        .filter(timestamp => timestamp !== null && first !== null && last !== null &&
+          timestamp >= first && timestamp <= last)
+    );
+    const actualTradable = [...uniqueCandles].filter(timestamp => {
+      const day = new Date(timestamp * 1000).getUTCDay();
+      return day !== 0 && day !== 6;
+    }).length;
+
+    const continuity = expectedTradable > 0
+      ? Math.min(100, actualTradable / expectedTradable * 100)
       : 0;
 
-    // Fresh <= 2 intervals; aging <= 3 intervals; older data is stale.
     const freshnessStatus = age === null || !interval
       ? "unavailable"
       : age <= interval * 2
@@ -3601,7 +3622,9 @@ function buildAnalysisDataIntegrity(marketData) {
     return {
       timeframe,
       candleCount: candles.length,
-      expectedCandleCount: expected,
+      expectedCandleCount: expectedTradable,
+      excludedWeekendIntervals,
+      continuityMethod: "UTC weekdays; weekend intervals excluded; broker daily breaks not inferred",
       coverageHours: round(coverage, 2),
       latestSampleAgeSeconds: age,
       continuityPercent: round(continuity, 1),
@@ -3614,7 +3637,6 @@ function buildAnalysisDataIntegrity(marketData) {
   });
 
   const total = rows.reduce((sum, row) => sum + row.candleCount, 0);
-  const completed = rows.filter(row => row.valid).length;
   const maxCoverage = rows.length ? Math.max(...rows.map(row => row.coverageHours)) : 0;
   const ages = rows.map(row => row.latestSampleAgeSeconds).filter(value => value !== null);
   const latestAge = ages.length ? Math.max(...ages) : null;
@@ -3657,6 +3679,7 @@ function buildAnalysisDataIntegrity(marketData) {
       totalCandleCount: total,
       coverageHours: round(maxCoverage, 2),
       latestSampleAgeSeconds: latestAge,
+      continuityMethod: "UTC weekdays; weekend intervals excluded; broker-specific daily maintenance breaks are not inferred",
       priceAlignment: allValid
         ? "OHLC checks passed; cross-timeframe price parity is not inferred"
         : "One or more timeframes need valid candle data",
@@ -3725,7 +3748,7 @@ async function automationDataQualityDiagnosticRoute(request, env) {
       db,
       device,
       timeframe,
-      500
+      MAX_ANALYSIS_CANDLES
     );
   }
 
@@ -3764,7 +3787,7 @@ async function analyzeRoute(request, env) {
       db,
       device,
       timeframe,
-      500,
+      MAX_ANALYSIS_CANDLES,
       { allowStale: true }
     );
   }
