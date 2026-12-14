@@ -2239,6 +2239,12 @@ function explainAnalysisInEnglish(result){
   const reason=String(result?.reason||result?.candidate?.reason||"No detailed reason was supplied.");
   const explainReason=()=>{
     const lower=reason.toLowerCase();
+    if(lower.includes("not aligned")){
+      return "The M5, M15 and M30 trend readings are not all pointing in the same direction. The strategy requires agreement across all three timeframes, so it is waiting.";
+    }
+    if(lower.includes("insufficient")||lower.includes("invalid")){
+      return "At least one timeframe does not contain enough validated candle data for a reliable assessment. The bot is waiting for the required data.";
+    }
     if(lower.includes("rsi")&&lower.includes("sell")){
       return "The market is generally moving downward, but the 15-minute RSI does not meet the strategy's permitted conditions for a SELL. The bot is waiting rather than forcing an entry.";
     }
@@ -2283,6 +2289,19 @@ function explainAnalysisInEnglish(result){
     lines.push(candleSpreads.map(x=>x.tf.toUpperCase()+" candles record a spread value of "+x.value+". This is historical candle data, not a live broker spread reading, so it is not used here to declare the current spread safe or unsafe.").join("\\n"));
     lines.push("The Worker separately checks the current MT5 broker spread against the 100-point execution limit before any trade command can be approved.");
   }
+  const integrity=result?.dataIntegrity||{};
+  lines.push("");
+  lines.push("DATA INTEGRITY");
+  lines.push("Data quality score: "+(Number.isFinite(Number(result?.dataQualityScore))?result.dataQualityScore+"/100":"Not supplied")+" (coverage, freshness and validated timeframe availability; not a prediction of profitability).");
+  lines.push("Data state: "+String(integrity.dataState||"Not supplied")+".");
+  lines.push("Coverage: "+(Number.isFinite(Number(integrity.coverageHours))?Number(integrity.coverageHours).toFixed(2)+" hours":"Not supplied")+". Latest sample age: "+(Number.isFinite(Number(integrity.latestSampleAgeSeconds))?Math.round(Number(integrity.latestSampleAgeSeconds))+" seconds":"Not supplied")+".");
+  if(Array.isArray(integrity.timeframes)){
+    for(const item of integrity.timeframes){
+      lines.push(String(item.timeframe||"").toUpperCase()+": "+item.candleCount+" candles; "+item.coverageHours+" hours; "+(item.fresh?"fresh":"stale / unavailable")+"; continuity "+item.continuityPercent+"%.");
+    }
+  }
+  const status=result?.marketStatus||{};
+  lines.push("Broker market status: "+String(status.status||"Not supplied")+". Quote freshness: "+(status.quoteFresh===true?"fresh":status.quoteFresh===false?"not fresh":"not supplied")+".");
   lines.push("");
   lines.push("SAFETY STATUS");
   lines.push("Trade execution: "+(result?.executionAllowed===true?"The response reports execution allowed, but this dashboard remains analysis-only.":"Not allowed. No order will be placed from this assessment."));
