@@ -2276,12 +2276,12 @@ function explainAnalysisInEnglish(result){
     const structureText=structure==="BEARISH"?"bearish":structure==="BULLISH"?"bullish":"not confirmed";
     lines.push(tf.toUpperCase()+": "+trendText+" trend; RSI "+rsiText+"; candle structure "+structureText+".");
   }
-  const spreads=timeframes.map(tf=>({tf,value:Number(marketData[tf]?.indicators?.latestSpread)})).filter(x=>Number.isFinite(x.value));
-  if(spreads.length){
-    const high=spreads.filter(x=>x.value>100);
+  const candleSpreads=timeframes.map(tf=>({tf,value:Number(marketData[tf]?.indicators?.latestSpread)})).filter(x=>Number.isFinite(x.value));
+  if(candleSpreads.length){
     lines.push("");
-    lines.push("SPREAD CHECK");
-    lines.push(high.length?high.map(x=>x.tf.toUpperCase()+" spread is "+x.value+" points, above the configured 100-point limit.").join(" "):"Reported spreads are within the configured 100-point limit.");
+    lines.push("RECORDED CANDLE SPREAD");
+    lines.push(candleSpreads.map(x=>x.tf.toUpperCase()+" candles record a spread value of "+x.value+". This is historical candle data, not a live broker spread reading, so it is not used here to declare the current spread safe or unsafe.").join("\\n"));
+    lines.push("The Worker separately checks the current MT5 broker spread against the 100-point execution limit before any trade command can be approved.");
   }
   lines.push("");
   lines.push("SAFETY STATUS");
