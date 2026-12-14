@@ -149,6 +149,33 @@ td{font-family:"DM Mono";font-size:10px}
 #globalAutomationDock button{min-width:155px;min-height:46px;font-size:12px;font-weight:900;white-space:normal}
 @media(max-width:600px){#globalAutomationDock{right:10px;bottom:10px;width:calc(100vw - 20px);padding:12px}#globalAutomationDock button{min-width:135px}}
 
+
+/* AI data-integrity visual diagnostics */
+.integrity-visual{margin-top:15px;padding:16px;border:1px solid var(--border);border-radius:12px;background:#0c1524}
+.integrity-visual-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.integrity-visual-title{font-size:13px;font-weight:800;letter-spacing:.5px}
+.integrity-state{font-size:10px;font-weight:800;padding:6px 9px;border-radius:20px;border:1px solid var(--border);color:var(--muted)}
+.integrity-state.good{color:var(--green);border-color:#205744;background:#10251f}
+.integrity-state.warn{color:var(--gold);border-color:#66501f;background:#2b2415}
+.integrity-state.bad{color:var(--red);border-color:#63313a;background:#24151b}
+.integrity-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:15px}
+.integrity-stat{padding:11px;border:1px solid var(--border);border-radius:9px;background:#111d30;min-width:0}
+.integrity-stat span{display:block;font-size:10px;color:var(--muted);margin-bottom:6px}
+.integrity-stat strong{font-size:16px;font-family:"DM Mono",monospace;overflow-wrap:anywhere}
+.integrity-frames{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.integrity-frame{padding:12px;border:1px solid var(--border);border-radius:10px;background:#111d30;min-width:0}
+.integrity-frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.integrity-frame-top strong{font-size:13px}
+.integrity-frame small{font-size:10px;color:var(--muted)}
+.integrity-track{height:9px;background:#26344a;border-radius:20px;overflow:hidden;margin:7px 0 5px}
+.integrity-fill{height:100%;border-radius:20px;background:var(--gold)}
+.integrity-fill.good{background:var(--green)}
+.integrity-fill.bad{background:var(--red)}
+.integrity-frame-meta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted)}
+.integrity-explain{font-size:11px;line-height:1.6;color:var(--muted);margin-top:13px}
+.integrity-mismatch{color:var(--red);font-size:10px;margin-top:7px}
+@media(max-width:760px){.integrity-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.integrity-frames{grid-template-columns:1fr}}
+
 </style>
 </head>
 
@@ -499,6 +526,10 @@ td{font-family:"DM Mono";font-size:10px}
     </p>
 
     <div id="aiOutput" class="ai-output">No AI assessment has been generated yet.</div>
+    <div id="aiIntegrityVisual" class="integrity-visual" aria-live="polite">
+      <div class="integrity-visual-head"><div class="integrity-visual-title">DATA QUALITY MAP</div><span class="integrity-state">Waiting for assessment</span></div>
+      <p class="integrity-explain">Generate an assessment to see timeframe freshness, candle continuity and data-quality status visualized here.</p>
+    </div>
   </div>
 
   <div class="grid two-col" style="margin-top:14px">
@@ -2229,6 +2260,84 @@ $("copyPlanBtn").addEventListener("click",async()=>{
   }
 });
 
+/* VISUAL DATA-INTEGRITY DIAGNOSTICS */
+function renderIntegrityVisual(result){
+  const host=$("aiIntegrityVisual");
+  if(!host)return;
+  host.replaceChildren();
+  const integrity=result?.dataIntegrity||{};
+  const frames=Array.isArray(integrity.timeframes)?integrity.timeframes:[];
+  const score=num(result?.dataQualityScore);
+  const state=String(integrity.dataState||"Not supplied");
+  const stateClass=state.toLowerCase().includes("validated")?"good":state.toLowerCase().includes("incomplete")?"bad":"warn";
+  const make=(tag,className,text)=>{
+    const node=document.createElement(tag);
+    if(className)node.className=className;
+    if(text!==undefined)node.textContent=String(text);
+    return node;
+  };
+  const head=make("div","integrity-visual-head");
+  head.append(make("div","integrity-visual-title","DATA QUALITY MAP"));
+  head.append(make("span","integrity-state "+stateClass,state));
+  host.append(head);
+
+  const summary=make("div","integrity-summary");
+  const stats=[
+    ["Quality score",score===null?"—":score+"/100"],
+    ["Candle coverage",num(integrity.coverageHours)===null?"—":Number(integrity.coverageHours).toFixed(1)+" h"],
+    ["Latest sample age",num(integrity.latestSampleAgeSeconds)===null?"—":formatIntegrityAge(integrity.latestSampleAgeSeconds)],
+    ["Candles validated",(integrity.completedCandleCount??"—")+" / "+(integrity.totalCandleCount??"—")]
+  ];
+  stats.forEach(([label,value])=>{
+    const box=make("div","integrity-stat");
+    box.append(make("span","",label),make("strong","",value));
+    summary.append(box);
+  });
+  host.append(summary);
+
+  const frameGrid=make("div","integrity-frames");
+  const intervals={"5m":300,"15m":900,"30m":1800};
+  frames.forEach(item=>{
+    const tf=String(item.timeframe||"").toLowerCase();
+    const interval=intervals[tf];
+    const age=num(item.latestSampleAgeSeconds);
+    const expected=age===null||!interval?"unavailable":age<=interval*2?"fresh":age<=interval*3?"aging":"stale";
+    const reported=String(item.freshnessStatus||"unavailable").toLowerCase();
+    const statusClass=expected==="fresh"?"good":expected==="aging"?"warn":"bad";
+    const continuity=Math.max(0,Math.min(100,num(item.continuityPercent)??0));
+    const card=make("div","integrity-frame");
+    const top=make("div","integrity-frame-top");
+    top.append(make("strong","",tf.toUpperCase()));
+    top.append(make("span","integrity-state "+statusClass,expected.toUpperCase()));
+    card.append(top);
+    card.append(make("small","",(item.candleCount??0)+" candles · "+(num(item.coverageHours)??0)+" hours coverage"));
+    const ageLine=make("div","integrity-explain","Latest candle: "+(age===null?"unavailable":formatIntegrityAge(age))+" old");
+    card.append(ageLine);
+    const ageRule=make("div","integrity-frame-meta","Fresh ≤ "+(interval?formatIntegrityAge(interval*2):"—")+" · Aging ≤ "+(interval?formatIntegrityAge(interval*3):"—"));
+    card.append(ageRule);
+    card.append(make("small","","Candle continuity"));
+    const track=make("div","integrity-track");
+    const fill=make("div","integrity-fill "+(continuity>=80?"good":continuity<40?"bad":""));
+    fill.style.width=continuity+"%";
+    track.append(fill);
+    card.append(track);
+    card.append(make("div","integrity-frame-meta",continuity.toFixed(1)+"% observed · 80% target"));
+    if(reported!==expected){
+      card.append(make("div","integrity-mismatch","Worker label mismatch: reported "+reported+", age-based result "+expected+"."));
+    }
+    frameGrid.append(card);
+  });
+  host.append(frameGrid);
+  const quote=result?.marketStatus?.quoteFresh===true?"Fresh broker quote":result?.marketStatus?.quoteFresh===false?"Broker quote not fresh":"Broker quote status unavailable";
+  host.append(make("p","integrity-explain","Interpretation: freshness is calculated separately for each timeframe (fresh ≤2 candle intervals; aging ≤3; stale >3). Continuity measures how many expected candles are present. A fresh broker quote does not repair gaps in historical candle data. "+quote+"."));
+}
+function formatIntegrityAge(seconds){
+  const value=Math.max(0,Math.floor(Number(seconds)||0));
+  if(value<60)return value+" sec";
+  if(value<3600)return Math.floor(value/60)+" min";
+  return (value/3600).toFixed(1)+" hr";
+}
+
 /* PLAIN-ENGLISH MARKET EXPLANATION */
 function explainAnalysisInEnglish(result){
   const lines=[];
@@ -2297,7 +2406,7 @@ function explainAnalysisInEnglish(result){
   lines.push("Coverage: "+(Number.isFinite(Number(integrity.coverageHours))?Number(integrity.coverageHours).toFixed(2)+" hours":"Not supplied")+". Latest sample age: "+(Number.isFinite(Number(integrity.latestSampleAgeSeconds))?Math.round(Number(integrity.latestSampleAgeSeconds))+" seconds":"Not supplied")+".");
   if(Array.isArray(integrity.timeframes)){
     for(const item of integrity.timeframes){
-      lines.push(String(item.timeframe||"").toUpperCase()+": "+item.candleCount+" candles; "+item.coverageHours+" hours; "+((item.freshnessStatus|| (item.fresh?"fresh":"stale / unavailable")))+"; continuity "+item.continuityPercent+"%.");
+      lines.push(String(item.timeframe||"").toUpperCase()+": "+item.candleCount+" candles; "+item.coverageHours+" hours; latest sample "+(Number.isFinite(Number(item.latestSampleAgeSeconds))?Math.round(Number(item.latestSampleAgeSeconds))+" seconds old":"unavailable")+"; "+((item.freshnessStatus|| (item.fresh?"fresh":"stale / unavailable")))+"; continuity "+item.continuityPercent+"% (target "+(integrity.continuityThresholdPercent||80)+"%).");
     }
   }
   const status=result?.marketStatus||{};
@@ -2357,6 +2466,7 @@ $("runAIBtn").addEventListener("click",async()=>{
     }
 
     $("aiOutput").textContent=explainAnalysisInEnglish(result);
+    renderIntegrityVisual(result);
 
     setText("aiModel","Worker technical analysis");
     setText("aiFallback","Not applicable");
