@@ -3905,10 +3905,20 @@ async function automationDataQualityDiagnosticRoute(request, env) {
     symbol: SYMBOL,
     healthAlerts,
     safetyAudit: { checks, allChecksPass: checks.every(check => check.pass), automationEnabled },
+    execution: quality.approved ? "PASS_DIAGNOSTIC_ONLY" : "BLOCKED_DATA_QUALITY",
     dataIntegrity: quality.dataIntegrity,
     dataQualityScore: quality.dataQualityScore,
     failures: quality.failures,
     requiredContinuityPercent: 80,
+    brokerSessionTelemetry: {
+      available: Array.isArray(status.tradingSessions) &&
+        status.tradingSessions.length > 0 &&
+        number(status.brokerUtcOffsetSeconds) !== null,
+      sessionCount: Array.isArray(status.tradingSessions) ? status.tradingSessions.length : 0,
+      brokerUtcOffsetSeconds: number(status.brokerUtcOffsetSeconds),
+      lastHeartbeat: device.last_seen || null,
+      method: quality.dataIntegrity.continuityMethod
+    },
     note: "Read-only audit. It never evaluates a trade or creates a trade command. A passing audit is not trade permission.",
     strategyVersion: STRATEGY_VERSION,
     timestamp: isoNow()
