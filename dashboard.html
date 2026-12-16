@@ -2506,14 +2506,19 @@ $("runDataQualityDiagnosticBtn").addEventListener("click",async()=>{
       "DIAGNOSTIC ONLY — NO TRADE PERMISSION",
       "Execution gate: "+String(result.execution||"UNKNOWN"),
       "Approved for trading: NO",
-      "Required continuity: "+String(result.requiredContinuityPercent)+"%"
+      "Required continuity: "+String(result.requiredContinuityPercent)+"%",
+      "Broker session schedule received: "+(result.brokerSessionTelemetry?.available?"YES":"NO"),
+      "Session records: "+String(result.brokerSessionTelemetry?.sessionCount??0),
+      "Broker UTC offset (seconds): "+String(result.brokerSessionTelemetry?.brokerUtcOffsetSeconds??"unavailable"),
+      "Continuity method: "+String(result.brokerSessionTelemetry?.method||"unknown")
     ];
     rows.forEach(row=>{
       lines.push(
         String(row.timeframe||"TF").toUpperCase()+": "+
         String(row.continuityPercent??"—")+"% continuity; "+
         String(row.freshnessStatus||"freshness unknown")+"; "+
-        (row.valid?"valid":"invalid")
+        (row.valid?"valid":"invalid")+"; "+
+        String(row.continuityMethod||"method unknown")
       );
     });
     if(Array.isArray(result.failures)&&result.failures.length){
