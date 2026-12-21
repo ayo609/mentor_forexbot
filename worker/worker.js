@@ -4422,7 +4422,7 @@ async function spotRoute() {
    These routes never create trade commands or alter execution.
 ------------------------------------------------------------ */
 function xmlValue(block, tag) {
-  const match = block.match(new RegExp("<(?:[\\w.-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?" + tag + ">", "i"));
+  const match = block.match(new RegExp("<(?:[A-Za-z0-9_.-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_.-]+:)?" + tag + ">", "i"));
   return match ? match[1].replace(/<[^>]+>/g, "").trim() : null;
 }
 
@@ -4435,13 +4435,13 @@ async function treasuryYieldFeed() {
   });
   if (!response.ok) throw new Error("Treasury feed HTTP " + response.status);
   const xml = await response.text();
-  const entries = [...xml.matchAll(/<entry[\\s\\S]*?<\\/entry>/gi)].map(m => m[0]);
-  const rows = entries.map(block => ({
-    date: xmlValue(block, "NEW_DATE"),
-    twoYear: number(xmlValue(block, "BC_2YEAR")),
-    fiveYear: number(xmlValue(block, "BC_5YEAR")),
-    tenYear: number(xmlValue(block, "BC_10YEAR")),
-    thirtyYear: number(xmlValue(block, "BC_30YEAR"))
+  const entries = [...xml.matchAll(/<entry\b[\s\S]*?<\/entry>/gi)].map(m => m[0]);
+  const rows = entries.map(entry => ({
+    date: xmlValue(entry, "NEW_DATE"),
+    twoYear: number(xmlValue(entry, "BC_2YEAR")),
+    fiveYear: number(xmlValue(entry, "BC_5YEAR")),
+    tenYear: number(xmlValue(entry, "BC_10YEAR")),
+    thirtyYear: number(xmlValue(entry, "BC_30YEAR"))
   })).filter(row => row.date && (row.twoYear !== null || row.tenYear !== null));
   rows.sort((a,b) => Date.parse(b.date) - Date.parse(a.date));
   if (!rows.length) throw new Error("Treasury feed returned no parsable yield observations.");
@@ -4477,7 +4477,7 @@ async function finnhubForexNews(env) {
     publishedAt: number(item.datetime),
     ageSeconds: item.datetime ? Math.max(0, now - number(item.datetime, now)) : null,
     category: String(item.category || "forex")
-  })).filter(item => item.headline && item.url && /^https?:\\/\\//i.test(item.url));
+  })).filter(item => item.headline && item.url && /^https?:\/\//i.test(item.url));
   return { status: "connected", source: "Finnhub Forex News", asOf: isoNow(), count: items.length, items };
 }
 
