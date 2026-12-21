@@ -3984,6 +3984,7 @@ Return JSON only, with exactly these keys:
  "confidence":0,
  "confidenceBasis":"short evidence-based explanation",
  "chartQuality":"GOOD|FAIR|POOR",
+ "levelsReliable":true,
  "symbolVisible":true,
  "timeframeVisible":true,
  "marketCondition":"TRENDING|RANGING|HIGH_VOLATILITY|CHOPPY|UNCLEAR",
