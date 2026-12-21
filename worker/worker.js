@@ -4500,10 +4500,12 @@ async function intelligenceFeedsRoute(request, env) {
     generatedAt: isoNow(),
     feeds: { forexNews: news, treasuryYields: treasury },
     calendar: {
-      status: "not_integrated",
-      source: "Forex Factory reference",
-      message: "No authorised, supported automated Forex Factory feed is configured. Open Forex Factory for its current calendar; do not infer or fabricate event records.",
-      url: "https://www.forexfactory.com/calendar"
+      status: "pending_mt5_calendar_bridge",
+      primaryStructuredSource: "MetaTrader 5 native economic calendar",
+      source: "Forex Factory public reference",
+      message: "Forex Factory remains an external reference. The preferred structured feed is the MT5 native economic calendar, which requires an EA update to export timestamped event records to the Worker. No event rows or countdowns are fabricated.",
+      url: "https://www.forexfactory.com/calendar",
+      documentationUrl: "https://www.mql5.com/en/docs/calendar"
     },
     marketData: {
       status: "mt5_only",
