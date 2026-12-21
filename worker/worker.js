@@ -39,7 +39,10 @@ const TIMEFRAMES = Object.freeze({
   "1m": 60,
   "5m": 300,
   "15m": 900,
-  "30m": 1800
+  "30m": 1800,
+  "1h": 3600,
+  "4h": 14400,
+  "1d": 86400
 });
 
 const STRATEGY_TIMEFRAMES = ["5m", "15m", "30m"];
@@ -744,8 +747,13 @@ function validateClosedCandles(candles, timeframe, options = {}) {
     const current = candles[i];
     const previous = candles[i - 1];
 
-    if (!Number.isFinite(current.time) || current.time % interval !== 0) {
-      return { valid: false, reason: "Candle timestamp alignment is invalid." };
+    const anchorTime = candles[0]?.time;
+    if (
+      !Number.isFinite(current.time) ||
+      !Number.isFinite(anchorTime) ||
+      (current.time - anchorTime) % interval !== 0
+    ) {
+      return { valid: false, reason: "Candle timestamp spacing is invalid." };
     }
 
     if (i > 0 && current.time <= previous.time) {
@@ -2722,6 +2730,10 @@ async function mt5UploadCandles(request, env) {
   `);
 
   const statements = [];
+  const firstTimestamp = toUnixSeconds(
+    candles[0]?.time ?? candles[0]?.timestamp ?? candles[0]?.candle_time
+  );
+  let previousAcceptedTimestamp = null;
 
   for (const candle of candles) {
     const timestamp = toUnixSeconds(
@@ -2746,7 +2758,10 @@ async function mt5UploadCandles(request, env) {
 
     const valid =
       timestamp !== null &&
-      timestamp % interval === 0 &&
+      firstTimestamp !== null &&
+      timestamp >= firstTimestamp &&
+      (timestamp - firstTimestamp) % interval === 0 &&
+      (previousAcceptedTimestamp === null || timestamp > previousAcceptedTimestamp) &&
       timestamp < now - interval &&
       now - timestamp <= MAX_CANDLE_AGE_SECONDS &&
       open !== null && high !== null &&
@@ -2762,6 +2777,8 @@ async function mt5UploadCandles(request, env) {
       rejected++;
       continue;
     }
+
+    previousAcceptedTimestamp = timestamp;
 
     statements.push(insert.bind(
       device.id,
