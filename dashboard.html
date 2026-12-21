@@ -540,6 +540,34 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
 
+  <div class="section-title">XAUUSD Chart Upload · Gemini Vision</div>
+  <div class="notice">
+    Upload each timeframe separately. Images are converted to Base64 in your browser and sent to the authenticated Worker for analysis. Images are not saved to Firebase Storage or D1.
+    15M is for scalp setups; 4H is directional context only.
+  </div>
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card">
+      <div class="card-head"><h3>XAUUSD · 15-Minute Scalp Chart</h3><span class="chip">M15</span></div>
+      <p class="help">Upload a clear screenshot showing the symbol, M15 timeframe, candles and readable price scale.</p>
+      <input id="chartImage15m" type="file" accept="image/jpeg,image/png,image/webp">
+      <img id="chartPreview15m" alt="15-minute chart preview" style="display:none;width:100%;max-height:260px;object-fit:contain;margin-top:12px;border:1px solid var(--line);border-radius:8px">
+      <button class="btn gold" id="analyzeChart15mBtn" type="button" style="margin-top:12px">Analyze M15 Scalp Setup</button>
+      <div id="chartResult15m" class="ai-output" style="margin-top:12px">No M15 chart uploaded yet.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>XAUUSD · 4-Hour Direction Chart</h3><span class="chip">H4</span></div>
+      <p class="help">Upload a separate H4 screenshot to assess the broader trend, structure and key zones.</p>
+      <input id="chartImage4h" type="file" accept="image/jpeg,image/png,image/webp">
+      <img id="chartPreview4h" alt="4-hour chart preview" style="display:none;width:100%;max-height:260px;object-fit:contain;margin-top:12px;border:1px solid var(--line);border-radius:8px">
+      <button class="btn gold" id="analyzeChart4hBtn" type="button" style="margin-top:12px">Analyze H4 Direction</button>
+      <div id="chartResult4h" class="ai-output" style="margin-top:12px">No H4 chart uploaded yet.</div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3>Multi-Timeframe Confluence</h3>
+    <div id="chartConfluenceOutput" class="ai-output">Upload and analyze M15 and H4 separately to compare their directional context.</div>
+  </div>
+
   <div class="grid two-col" style="margin-top:14px">
     <div class="card">
       <h3 style="font-size:13px;margin-bottom:13px">AI Assessment Details</h3>
@@ -2267,6 +2295,158 @@ $("copyPlanBtn").addEventListener("click",async()=>{
     message("Copy failed. Your browser blocked clipboard access.","error-notice");
   }
 });
+
+/* BASE64 XAUUSD CHART IMAGE ANALYSIS */
+const chartImageAnalysisState = { "15m": null, "4h": null };
+const chartImagePreviewUrls = {};
+
+async function compressChartImage(file) {
+  if (!file || !file.type || !["image/jpeg","image/png","image/webp"].includes(file.type)) {
+    throw new Error("Choose a JPG, PNG or WEBP chart screenshot.");
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error("Image is too large. Choose a screenshot under 12 MB.");
+  }
+  if (typeof createImageBitmap !== "function") {
+    throw new Error("This browser cannot process the image. Please use a current browser.");
+  }
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0,0,canvas.width,canvas.height);
+  context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  bitmap.close?.();
+  const blob = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",0.82));
+  if (!blob) throw new Error("The chart screenshot could not be compressed.");
+  if (blob.size > 1000000) throw new Error("Compressed image is still too large. Crop the chart area and try again.");
+  const dataUrl = await new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Unable to read the chart image."));
+    reader.readAsDataURL(blob);
+  });
+  return { imageBase64: dataUrl.split(",")[1], mimeType: "image/jpeg" };
+}
+
+function renderChartImageAnalysis(timeframe, result) {
+  const suffix = timeframe === "15m" ? "15m" : "4h";
+  const output = $("chartResult" + suffix);
+  const lines = [
+    "XAUUSD · " + timeframe.toUpperCase() + " · " + result.analysisType,
+    "SIGNAL: " + result.signal,
+    "Confidence: " + result.confidence + "/100 (qualitative evidence score, not win probability)",
+    "Market condition: " + result.marketCondition,
+    "Trend: " + result.trend,
+    "Chart quality: " + result.chartQuality,
+    "Structure: " + (result.structure || "Not identified"),
+    "Support / resistance: " + ((result.supportResistance || []).join(" | ") || "Not reliably identified")
+  ];
+  if (timeframe === "15m") {
+    lines.push(
+      "Entry zone: " + (result.entryLow ?? "—") + " to " + (result.entryHigh ?? "—"),
+      "Stop Loss: " + (result.stopLoss ?? "—"),
+      "TP1: " + (result.tp1 ?? "—"),
+      "TP2: " + (result.tp2 ?? "—"),
+      "TP3: " + (result.tp3 ?? "—"),
+      "Risk/reward: " + (result.riskReward ?? "—"),
+      "Invalidation: " + (result.invalidation || "—")
+    );
+  } else {
+    lines.push("H4 is context only. A separate M15 setup is required before considering a scalp.");
+  }
+  lines.push("Summary: " + result.summary);
+  if (result.reasons?.length) lines.push("Evidence: " + result.reasons.join(" · "));
+  if (result.cautions?.length) lines.push("Cautions: " + result.cautions.join(" · "));
+  lines.push(result.note || "Screenshot analysis only. No trade execution is authorized.");
+  output.textContent = lines.join("\n");
+  chartImageAnalysisState[timeframe] = result;
+  renderChartConfluence();
+}
+
+function renderChartConfluence() {
+  const host = $("chartConfluenceOutput");
+  const m15 = chartImageAnalysisState["15m"];
+  const h4 = chartImageAnalysisState["4h"];
+  if (!m15 || !h4) {
+    host.textContent = "Both separate M15 and H4 analyses are needed for confluence. Each timeframe can still be analyzed independently.";
+    return;
+  }
+  const h4Direction = h4.signal;
+  const m15Direction = m15.signal;
+  let message = "";
+  if (m15Direction === "WAIT" || h4Direction === "WAIT") {
+    message = "NO CONFLUENCE: at least one timeframe returned WAIT. Do not treat this as a scalp setup.";
+  } else if (m15Direction === h4Direction) {
+    message = "DIRECTIONAL ALIGNMENT: M15 and H4 both indicate " + m15Direction + ". This is alignment only, not a trade approval. Confirm live price, spread and risk independently.";
+  } else {
+    message = "TIMEFRAME CONFLICT: M15 indicates " + m15Direction + " while H4 indicates " + h4Direction + ". Avoid treating the M15 signal as a high-confidence scalp.";
+  }
+  host.textContent = message;
+}
+
+async function runChartImageAnalysis(timeframe) {
+  const suffix = timeframe === "15m" ? "15m" : "4h";
+  const fileInput = $("chartImage" + suffix);
+  const button = $("analyzeChart" + suffix + "Btn");
+  const output = $("chartResult" + suffix);
+  const file = fileInput.files?.[0];
+  if (!file) {
+    output.textContent = "Choose a chart screenshot first.";
+    return;
+  }
+  button.disabled = true;
+  output.textContent = "Compressing screenshot and requesting authenticated Gemini vision analysis...";
+  try {
+    const image = await compressChartImage(file);
+    const result = await authenticatedRequest("/api/chart-analysis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        symbol: "XAUUSDm",
+        timeframe,
+        mimeType: image.mimeType,
+        imageBase64: image.imageBase64
+      })
+    });
+    if (!result.success) throw new Error(result.error || "Chart analysis failed.");
+    renderChartImageAnalysis(timeframe,result);
+  } catch (error) {
+    output.textContent = "Chart analysis failed: " + error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("chartImage15m").addEventListener("change",() => {
+  const file = $("chartImage15m").files?.[0];
+  const preview = $("chartPreview15m");
+  chartImageAnalysisState["15m"] = null;
+  if (!file) { preview.style.display="none"; renderChartConfluence(); return; }
+  if (chartImagePreviewUrls["15m"]) URL.revokeObjectURL(chartImagePreviewUrls["15m"]);
+  chartImagePreviewUrls["15m"] = URL.createObjectURL(file);
+  preview.src = chartImagePreviewUrls["15m"];
+  preview.style.display="block";
+  $("chartResult15m").textContent = "M15 image selected. Click Analyze M15 Scalp Setup.";
+  renderChartConfluence();
+});
+$("chartImage4h").addEventListener("change",() => {
+  const file = $("chartImage4h").files?.[0];
+  const preview = $("chartPreview4h");
+  chartImageAnalysisState["4h"] = null;
+  if (!file) { preview.style.display="none"; renderChartConfluence(); return; }
+  if (chartImagePreviewUrls["4h"]) URL.revokeObjectURL(chartImagePreviewUrls["4h"]);
+  chartImagePreviewUrls["4h"] = URL.createObjectURL(file);
+  preview.src = chartImagePreviewUrls["4h"];
+  preview.style.display="block";
+  $("chartResult4h").textContent = "H4 image selected. Click Analyze H4 Direction.";
+  renderChartConfluence();
+});
+$("analyzeChart15mBtn").addEventListener("click",() => runChartImageAnalysis("15m"));
+$("analyzeChart4hBtn").addEventListener("click",() => runChartImageAnalysis("4h"));
 
 /* VISUAL DATA-INTEGRITY DIAGNOSTICS */
 function renderIntegrityVisual(result){
