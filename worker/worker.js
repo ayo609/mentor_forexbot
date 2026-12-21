@@ -3925,6 +3925,209 @@ async function automationDataQualityDiagnosticRoute(request, env) {
   });
 }
 
+
+async function chartImageAnalysisRoute(request, env) {
+  const user = await requireUser(request);
+  if (!env.GEMINI_API_KEY) {
+    return errorResponse("Gemini is not configured.", 503);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return errorResponse("A valid JSON request is required.");
+
+  const timeframe = String(body.timeframe || "").toLowerCase().trim();
+  if (!["15m", "4h"].includes(timeframe)) {
+    return errorResponse("Only separate 15m and 4h chart uploads are supported.");
+  }
+
+  const symbol = String(body.symbol || "").toUpperCase().trim();
+  if (!["XAUUSD", "XAUUSDM"].includes(symbol)) {
+    return errorResponse("This chart-analysis module is restricted to XAUUSD.");
+  }
+
+  let mimeType = String(body.mimeType || "").toLowerCase().trim();
+  let imageData = String(body.imageBase64 || "").trim();
+  const dataUri = imageData.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([a-z0-9+/=]+)$/i);
+  if (dataUri) {
+    mimeType = dataUri[1] === "image/jpg" ? "image/jpeg" : dataUri[1].toLowerCase();
+    imageData = dataUri[2];
+  }
+  if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+    return errorResponse("Use a JPG, PNG or WEBP chart screenshot.");
+  }
+  if (!imageData || imageData.length > 1400000 || !/^[a-z0-9+/]+={0,2}$/i.test(imageData)) {
+    return errorResponse("The chart image is empty, invalid or too large. Upload a compressed image under the size limit.");
+  }
+
+  const prompt = `
+You are a cautious technical chart analyst focused exclusively on XAUUSD gold.
+Analyze the attached screenshot as a chart image, not as live market data.
+Uploaded timeframe: ${timeframe.toUpperCase()}.
+Requested instrument: XAUUSD / XAUUSDm.
+
+Rules:
+- Read only visible evidence. Never invent prices, candles, indicators, dates or chart labels.
+- If the symbol/timeframe cannot be verified from visible chart information, say so in chartQuality/reasons and return WAIT.
+- If price scale or candles are too blurry/cropped to read, set levelsReliable=false and return WAIT.
+- Detect trend/market structure, swing highs/lows, support/resistance, momentum and volatility only when visible.
+- Classify marketCondition as TRENDING, RANGING, HIGH_VOLATILITY, CHOPPY, or UNCLEAR.
+- If conditions are choppy, ranging without a clean edge, unusually volatile, or unclear, return WAIT and explain why.
+- A 15m upload is for a possible scalp setup. Provide an entry zone, one stop loss, and three ordered targets only if the chart supports defensible price levels.
+- A 4h upload is higher-timeframe directional context, not a scalp trigger. It may return BUY, SELL or WAIT as directional bias, but must explicitly say that M15 confirmation is still required before considering a scalp.
+- Do not promise accuracy, certainty, profit or a win rate. Confidence is a qualitative evidence score, NOT a probability of profit.
+- Never claim this screenshot gives current live price. Include screenshot-based analysis limitation.
+- No trade execution, order placement or automation permission.
+
+Return JSON only, with exactly these keys:
+{
+ "signal":"BUY|SELL|WAIT",
+ "confidence":0,
+ "confidenceBasis":"short evidence-based explanation",
+ "chartQuality":"GOOD|FAIR|POOR",
+ "symbolVisible":true,
+ "timeframeVisible":true,
+ "marketCondition":"TRENDING|RANGING|HIGH_VOLATILITY|CHOPPY|UNCLEAR",
+ "trend":"BULLISH|BEARISH|SIDEWAYS|UNCLEAR",
+ "structure":"short description",
+ "supportResistance":["visible price levels or descriptive zones"],
+ "entryLow":null,
+ "entryHigh":null,
+ "stopLoss":null,
+ "tp1":null,
+ "tp2":null,
+ "tp3":null,
+ "invalidation":"what would invalidate the idea",
+ "riskReward":null,
+ "reasons":["evidence item"],
+ "cautions":["risk or uncertainty"],
+ "summary":"concise conclusion"
+}
+For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. For WAIT, all trade levels must be null.
+`;
+
+  let lastError = null;
+  let parsed = null;
+  let usedModel = null;
+
+  for (const model of modelList(env)) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+      const response = await fetchJSON(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            role: "user",
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType, data: imageData } }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+            maxOutputTokens: 1400
+          }
+        })
+      }, 30000);
+
+      const raw = extractGeminiText(response);
+      const cleaned = String(raw || "").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+      parsed = JSON.parse(cleaned);
+      usedModel = model;
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (!parsed) {
+    return errorResponse(`Chart analysis failed: ${lastError?.message || "Gemini returned no valid analysis."}`, 502);
+  }
+
+  let signal = String(parsed.signal || "WAIT").toUpperCase();
+  if (!["BUY", "SELL", "WAIT"].includes(signal)) signal = "WAIT";
+  const chartQuality = ["GOOD", "FAIR", "POOR"].includes(String(parsed.chartQuality || "").toUpperCase())
+    ? String(parsed.chartQuality).toUpperCase() : "POOR";
+  const marketCondition = ["TRENDING", "RANGING", "HIGH_VOLATILITY", "CHOPPY", "UNCLEAR"].includes(String(parsed.marketCondition || "").toUpperCase())
+    ? String(parsed.marketCondition).toUpperCase() : "UNCLEAR";
+  const levels = {
+    entryLow: number(parsed.entryLow),
+    entryHigh: number(parsed.entryHigh),
+    stopLoss: number(parsed.stopLoss),
+    tp1: number(parsed.tp1),
+    tp2: number(parsed.tp2),
+    tp3: number(parsed.tp3)
+  };
+  let levelsReliable = parsed.levelsReliable === true;
+
+  if (timeframe === "15m" && signal !== "WAIT") {
+    const entryMid = levels.entryLow !== null && levels.entryHigh !== null
+      ? (levels.entryLow + levels.entryHigh) / 2 : null;
+    const directionalLevelsValid = signal === "BUY"
+      ? levels.stopLoss !== null && entryMid !== null && levels.stopLoss < entryMid &&
+        levels.tp1 !== null && levels.tp2 !== null && levels.tp3 !== null &&
+        levels.tp1 > entryMid && levels.tp2 > levels.tp1 && levels.tp3 > levels.tp2
+      : levels.stopLoss !== null && entryMid !== null && levels.stopLoss > entryMid &&
+        levels.tp1 !== null && levels.tp2 !== null && levels.tp3 !== null &&
+        levels.tp1 < entryMid && levels.tp2 < levels.tp1 && levels.tp3 < levels.tp2;
+    if (!directionalLevelsValid || levels.entryLow > levels.entryHigh) levelsReliable = false;
+  } else {
+    levelsReliable = false;
+  }
+
+  if (
+    chartQuality === "POOR" ||
+    marketCondition === "CHOPPY" ||
+    marketCondition === "HIGH_VOLATILITY" ||
+    marketCondition === "UNCLEAR" ||
+    parsed.symbolVisible !== true ||
+    parsed.timeframeVisible !== true ||
+    (timeframe === "15m" && signal !== "WAIT" && !levelsReliable)
+  ) {
+    signal = "WAIT";
+  }
+
+  const result = {
+    success: true,
+    analysisType: timeframe === "15m" ? "SCALP_SETUP" : "HIGHER_TIMEFRAME_BIAS",
+    symbol: "XAUUSD",
+    timeframe,
+    signal,
+    confidence: Math.round(clamp(number(parsed.confidence, 0), 0, 100)),
+    confidenceBasis: String(parsed.confidenceBasis || "").slice(0, 500),
+    chartQuality,
+    symbolVisible: parsed.symbolVisible === true,
+    timeframeVisible: parsed.timeframeVisible === true,
+    marketCondition,
+    trend: String(parsed.trend || "UNCLEAR").toUpperCase(),
+    structure: String(parsed.structure || "").slice(0, 1000),
+    supportResistance: Array.isArray(parsed.supportResistance) ? parsed.supportResistance.slice(0, 8).map(x => String(x).slice(0, 120)) : [],
+    entryLow: signal === "BUY" || signal === "SELL" ? levels.entryLow : null,
+    entryHigh: signal === "BUY" || signal === "SELL" ? levels.entryHigh : null,
+    stopLoss: signal === "BUY" || signal === "SELL" ? levels.stopLoss : null,
+    tp1: signal === "BUY" || signal === "SELL" ? levels.tp1 : null,
+    tp2: signal === "BUY" || signal === "SELL" ? levels.tp2 : null,
+    tp3: signal === "BUY" || signal === "SELL" ? levels.tp3 : null,
+    levelsReliable: signal !== "WAIT" && levelsReliable,
+    invalidation: String(parsed.invalidation || "No reliable invalidation level supplied.").slice(0, 500),
+    riskReward: signal !== "WAIT" ? number(parsed.riskReward) : null,
+    reasons: Array.isArray(parsed.reasons) ? parsed.reasons.slice(0, 8).map(x => String(x).slice(0, 300)) : [],
+    cautions: Array.isArray(parsed.cautions) ? parsed.cautions.slice(0, 8).map(x => String(x).slice(0, 300)) : [],
+    summary: String(parsed.summary || "No reliable setup identified.").slice(0, 1000),
+    model: usedModel,
+    imageStored: false,
+    executionAllowed: false,
+    tradeCommandCreated: false,
+    generatedAt: isoNow(),
+    note: timeframe === "4h"
+      ? "4H is directional context only. Wait for a separate 15M confirmation before considering a scalp."
+      : "Screenshot-based analysis only. Confirm all levels against a fresh Exness MT5 quote. No trade execution is authorized."
+  };
+
+  return json(result);
+}
+
 async function analyzeRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -4295,7 +4498,7 @@ async function handleRequest(request, env) {
       return chartRoute(request, env);
     }
 
-    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
+    if (method === "POST" && path === "/api/chart-analysis") {\n      return chartImageAnalysisRoute(request, env);\n    }\n\n    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
       return analyzeRoute(request, env);
     }
 
