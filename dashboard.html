@@ -67,6 +67,37 @@ button{cursor:pointer}
 .scanner-empty{color:var(--muted);font-size:12px;padding:18px 0}
 .scanner-confluence{padding:13px;border-radius:9px;background:#0b1422;font-size:13px;line-height:1.6}
 .scanner-disclaimer{font-size:11px;color:var(--muted);line-height:1.6;margin:13px 2px}
+.live-scan-shell{margin:14px 0;padding:18px;border:1px solid #263b59;border-radius:16px;background:radial-gradient(circle at 15% 50%,rgba(19,83,117,.2),transparent 38%),linear-gradient(135deg,#081321,#0d192a 60%,#09111e);overflow:hidden}
+.live-scan-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.live-scan-head h3{letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:#c5d8ef}
+.live-scan-head p{font-size:11px;color:#829ab7;margin-top:5px}
+.live-engine-row{display:grid;grid-template-columns:170px 1fr;gap:22px;align-items:center;margin-top:18px}
+.live-engine{width:150px;height:150px;margin:auto;position:relative;display:grid;place-items:center}
+.live-engine:before,.live-engine:after,.live-engine-ring{content:"";position:absolute;border-radius:50%;inset:5px;border:1px solid rgba(67,184,255,.42);box-shadow:0 0 18px rgba(25,153,230,.15),inset 0 0 18px rgba(25,153,230,.08)}
+.live-engine:before{inset:17px;border-style:dashed;animation:scanSpin 18s linear infinite}
+.live-engine:after{inset:31px;border-color:rgba(233,185,73,.55);border-width:2px;animation:scanSpin 9s linear infinite reverse}
+.live-engine-core{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:#102941;border:1px solid #3ab6f5;color:#9fe4ff;font-size:23px;box-shadow:0 0 25px rgba(40,177,255,.3)}
+.live-engine.active .live-engine-ring,.live-engine.active:before,.live-engine.active:after{animation-duration:2.2s}
+.live-engine.active .live-engine-core{box-shadow:0 0 30px rgba(40,177,255,.6);color:#fff}
+@keyframes scanSpin{to{transform:rotate(360deg)}}
+.live-scan-status{font-family:'DM Mono',monospace;color:#8ddfff;font-size:11px;letter-spacing:.12em}
+.live-scan-status:before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:#e9b949;box-shadow:0 0 10px #e9b949}
+.live-scan-status.online:before{background:#20c58b;box-shadow:0 0 10px #20c58b}
+.live-scan-status.error:before{background:#f05d68;box-shadow:0 0 10px #f05d68}
+.live-tf-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:18px}
+.live-tf-tile{padding:10px 8px;background:rgba(7,16,29,.88);border:1px solid #263a53;border-radius:10px;min-width:0}
+.live-tf-tile strong{display:block;font:600 12px 'DM Mono',monospace;color:#d8e9fa}
+.live-tf-tile b{display:block;font-size:11px;margin-top:8px;color:#849bb4}
+.live-tf-tile small{display:block;margin-top:5px;color:#71859e;font-size:9px;line-height:1.35}
+.live-tf-tile.pass{border-color:#1b765b}.live-tf-tile.pass b{color:#55d9a8}
+.live-tf-tile.fail{border-color:#79404a}.live-tf-tile.fail b{color:#ff9098}
+.live-tf-tile.wait{border-color:#705d32}.live-tf-tile.wait b{color:#eac76f}
+.live-scan-summary{margin-top:14px;padding:13px;border-radius:10px;background:rgba(5,12,22,.8);border:1px solid #263a53;font-size:12px;line-height:1.6;color:#b7c8dc}
+.live-scan-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.live-scan-controls .help{margin:0}
+@media(max-width:900px){.live-tf-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:560px){.live-engine-row{grid-template-columns:1fr}.live-engine{width:124px;height:124px}.live-tf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 @media(max-width:720px){.scanner-action-row{align-items:stretch;flex-direction:column}.scanner-run{width:100%}.scanner-check-list{grid-template-columns:1fr}.scanner-level-grid{grid-template-columns:1fr 1fr}}
 
 .sidebar-bottom{margin-top:auto;border-top:1px solid var(--border);padding:16px 9px 0}
@@ -312,6 +343,8 @@ td{font-family:"DM Mono";font-size:10px}
         </div>
 
         <div class="chart-controls" id="overviewTimeframes">
+          <button class="tf-btn" data-tf="1m">M1</button>
+          <button class="tf-btn" data-tf="5m">M5</button>
           <button class="tf-btn active" data-tf="15m">M15</button>
           <button class="tf-btn" data-tf="30m">M30</button>
           <button class="tf-btn" data-tf="1h">H1</button>
@@ -446,9 +479,7 @@ td{font-family:"DM Mono";font-size:10px}
 <section class="page" id="page-technical">
 
   <div class="notice">
-    Technical analysis uses Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor.
-    M15 is the source timeframe; M30, H1, H4 and D1 are aggregated from those broker candles.
-    M5 is not available from an M15-only feed. External XAUS spot is displayed separately for reference and is not used as the broker candle source.
+    Technical analysis uses actual Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor. M1, M5, M15 and M30 are broker timeframes; H1, H4 and D1 are also accepted. A timeframe appears only after the EA has uploaded valid candles. External XAUS spot is a separate reference, never the broker quote.
   </div>
 
   <div class="card">
@@ -461,6 +492,8 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="field">
         <label for="analysisTF">Analysis timeframe</label>
         <select id="analysisTF">
+          <option value="1m">M1 · 1 Minute</option>
+          <option value="5m">M5 · 5 Minutes</option>
           <option value="15m" selected>M15 · 15 Minutes</option>
           <option value="30m">M30 · 30 Minutes</option>
           <option value="1h">H1 · 1 Hour</option>
@@ -612,6 +645,33 @@ td{font-family:"DM Mono";font-size:10px}
 
 <!-- XAUUSD SCANNER -->
 <section class="page" id="page-scanner">
+  <div class="notice">Live scanner reads all seven Exness MT5 timeframes. M5/M15/M30 are the core scalp-validation group; M1 is entry timing; H1/H4/D1 provide broader context. Missing or stale candles are shown as unavailable, never guessed.</div>
+  <div class="live-scan-shell">
+    <div class="live-scan-head">
+      <div><h3>Mentor Neural Scan Engine · XAUUSDm</h3><p>Broker-sourced market data · read-only intelligence · no order execution</p></div>
+      <span class="live-scan-status" id="liveScanStatus">ENGINE STANDBY</span>
+    </div>
+    <div class="live-engine-row">
+      <div class="live-engine" id="liveScanEngine"><span class="live-engine-ring"></span><div class="live-engine-core">⌘</div></div>
+      <div>
+        <div class="metric-label">LIVE MARKET BIAS</div>
+        <div class="metric-value" id="liveScanBias">AWAITING SCAN</div>
+        <p class="help" id="liveScanSummary">Start a scan to inspect all seven broker timeframes.</p>
+        <div class="live-scan-controls">
+          <button class="btn gold" id="runLiveScanBtn" type="button">INITIATE 7-TF SCAN</button>
+          <span class="help" id="liveScanUpdated">No scan received yet</span>
+        </div>
+        <div class="data-row"><span>MT5 bid / ask</span><strong id="liveScanQuote">—</strong></div>
+        <div class="data-row"><span>Spread</span><strong id="liveScanSpread">—</strong></div>
+        <div class="data-row"><span>M1 entry timing</span><strong id="liveScanEntryTiming">—</strong></div>
+      </div>
+    </div>
+    <div class="live-tf-grid" id="liveTimeframeGrid">
+      <div class="live-tf-tile wait"><strong>M1</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M5</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>H1</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>H4</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>D1</strong><b>WAITING</b><small>Awaiting broker candles</small></div>
+    </div>
+    <div class="live-scan-summary" id="liveScanDetails">The engine will validate candle availability, indicator calculation and freshness for each timeframe. The M5/M15/M30 core group must align before a directional scalp bias can be reported.</div>
+  </div>
+  <div class="notice">Optional chart screenshot analysis is separate from the live MT5 scanner below. Screenshots provide visual context only and do not replace live broker candles.</div>
   <div class="notice">
     XAUUSD screenshot scanner. Upload M15 and/or H4 independently, then run one scan. The scanner validates image readability, symbol/timeframe evidence, market condition, direction, price-level ordering and risk/reward. It does not use screenshots as live quotes and does not execute trades.
   </div>
@@ -1112,6 +1172,8 @@ let priceLines = [];
 let historyRows = [];
 
 const TF_MIN = {
+  "1m":1,
+  "5m":5,
   "15m":15,
   "30m":30,
   "1h":60,
@@ -1152,6 +1214,8 @@ document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
 
     $("sidebar").classList.remove("open");
 
+    if(page==="scanner")startLiveScannerMonitoring();
+    else stopLiveScannerMonitoring();
     if(page==="history")loadHistory();
     if(page==="forexnews"||page==="globaldata")loadIntelligenceFeeds();
     if(page==="settings"&&currentUser)loadMT5Devices();
@@ -2433,6 +2497,67 @@ $("copyPlanBtn").addEventListener("click",async()=>{
     message("Copy failed. Your browser blocked clipboard access.","error-notice");
   }
 });
+
+/* LIVE SEVEN-TIMEFRAME MT5 SCANNER */
+let liveScannerTimer=null;
+let liveScannerBusy=false;
+const liveFrameLabels={"1m":"M1","5m":"M5","15m":"M15","30m":"M30","1h":"H1","4h":"H4","1d":"D1"};
+function renderLiveTimeframes(data){
+  const host=$("liveTimeframeGrid");host.replaceChildren();
+  Object.keys(liveFrameLabels).forEach(tf=>{
+    const item=data?.[tf]||{};
+    const fresh=item.valid===true&&item.fresh===true;
+    const tile=document.createElement("div");tile.className="live-tf-tile "+(fresh?"pass":item.available?"wait":"fail");
+    const name=document.createElement("strong");name.textContent=liveFrameLabels[tf];
+    const trend=document.createElement("b");trend.textContent=fresh?item.trend:(item.available?"STALE / INVALID":"MISSING");
+    const details=document.createElement("small");
+    details.textContent=fresh
+      ? "RSI "+(item.rsi14??"—")+" · ATR "+(item.atr14??"—")+" · "+item.candleCount+" candles"
+      : (item.reason||"Waiting for MT5 upload");
+    tile.append(name,trend,details);host.appendChild(tile);
+  });
+}
+async function runLiveScanner(){
+  if(liveScannerBusy)return;
+  liveScannerBusy=true;
+  const btn=$("runLiveScanBtn"),engine=$("liveScanEngine"),status=$("liveScanStatus");
+  btn.disabled=true;btn.textContent="SCANNING…";engine.classList.add("active");
+  status.className="live-scan-status";status.textContent="CONNECTING TO MT5 DATA";
+  $("liveScanBias").textContent="SCANNING…";
+  $("liveScanSummary").textContent="Requesting authenticated broker candles across seven timeframes.";
+  try{
+    const result=await authenticatedRequest("/api/intelligence/scan");
+    if(result.success!==true)throw new Error(result.error||"Live scanner request failed.");
+    renderLiveTimeframes(result.timeframes);
+    const bias=result.marketBias||"MIXED";
+    $("liveScanBias").textContent=bias;
+    $("liveScanBias").className="metric-value "+(bias==="BULLISH"?"green":bias==="BEARISH"?"red":"");
+    $("liveScanSummary").textContent=result.summary||"Scan complete.";
+    $("liveScanQuote").textContent=result.quote?.bid!==null&&result.quote?.ask!==null
+      ?Number(result.quote.bid).toFixed(3)+" / "+Number(result.quote.ask).toFixed(3)
+      :"No fresh MT5 quote";
+    $("liveScanSpread").textContent=result.quote?.spreadPoints!==null?String(result.quote.spreadPoints)+" points":"Not supplied";
+    $("liveScanEntryTiming").textContent=result.entryTiming||"Unavailable";
+    $("liveScanDetails").textContent=(result.note||"Read-only scan.")+" Status: "+(result.status||"UNKNOWN")+". H1/H4/D1 context "+(result.contextReady?"complete":"incomplete")+".";
+    $("liveScanUpdated").textContent="Updated "+new Date(result.generatedAt||Date.now()).toLocaleTimeString();
+    status.className="live-scan-status online";status.textContent="SCAN COMPLETE · "+(result.status||"READ ONLY");
+  }catch(error){
+    status.className="live-scan-status error";status.textContent="SCAN ERROR";
+    $("liveScanSummary").textContent=error.message;
+    $("liveScanUpdated").textContent="Refresh after checking MT5 connection.";
+  }finally{
+    engine.classList.remove("active");btn.disabled=false;btn.textContent="REFRESH 7-TF SCAN";liveScannerBusy=false;
+  }
+}
+function startLiveScannerMonitoring(){
+  runLiveScanner();
+  if(liveScannerTimer)clearInterval(liveScannerTimer);
+  liveScannerTimer=setInterval(()=>{if(document.visibilityState==="visible")runLiveScanner();},30000);
+}
+function stopLiveScannerMonitoring(){
+  if(liveScannerTimer){clearInterval(liveScannerTimer);liveScannerTimer=null;}
+}
+$("runLiveScanBtn").addEventListener("click",runLiveScanner);
 
 /* XAUUSD MULTI-TIMEFRAME SCANNER */
 const chartScannerState = { "15m": null, "4h": null };
