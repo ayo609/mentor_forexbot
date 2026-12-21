@@ -4531,6 +4531,119 @@ async function intelligenceFeedsRoute(request, env) {
   });
 }
 
+// ------------------------------------------------------------
+// READ-ONLY SEVEN-TIMEFRAME MARKET SCANNER
+// Uses paired Exness MT5 candles only. Never creates trade commands.
+// ------------------------------------------------------------
+
+async function liveMultiTimeframeScanRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+  const device = await getLatestDevice(db, user.uid);
+  if (!device) {
+    return json({
+      success: true,
+      readOnly: true,
+      executionPolicy: "DEMO_ONLY",
+      status: "NO_PAIRED_DEVICE",
+      message: "Pair the MT5 Expert Advisor to scan broker candles.",
+      timeframes: {}
+    });
+  }
+
+  const connection = getBrokerConnectionStatus(device);
+  const frames = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+  const timeframes = {};
+
+  for (const timeframe of frames) {
+    const candles = await getLatestBrokerCandles(db, device, timeframe, 300);
+    const indicators = calculateTimeframeIndicators(candles, timeframe, { allowStale: true });
+    const interval = intervalSeconds(timeframe);
+    const latestTime = candles.length ? number(candles[candles.length - 1].time) : null;
+    const ageSeconds = latestTime === null ? null : Math.max(0, unixNow() - latestTime);
+    const fresh = ageSeconds !== null && ageSeconds <= interval * 3;
+    timeframes[timeframe] = {
+      timeframe,
+      available: candles.length > 0,
+      valid: indicators.valid === true,
+      fresh,
+      ageSeconds,
+      candleCount: candles.length,
+      latestCandleTime: latestTime,
+      trend: indicators.valid ? indicators.trend : "UNAVAILABLE",
+      price: indicators.valid ? round(indicators.price, 3) : null,
+      ema20: indicators.valid ? round(indicators.ema20, 3) : null,
+      ema50: indicators.valid ? round(indicators.ema50, 3) : null,
+      rsi14: indicators.valid ? round(indicators.rsi14, 2) : null,
+      atr14: indicators.valid ? round(indicators.atr14, 3) : null,
+      support: indicators.valid ? round(indicators.support, 3) : null,
+      resistance: indicators.valid ? round(indicators.resistance, 3) : null,
+      reason: !candles.length ? "No MT5 candles uploaded." :
+        !indicators.valid ? indicators.reason :
+        !fresh ? "Latest candle is stale." : "Validated broker candles."
+    };
+  }
+
+  const coreFrames = ["5m", "15m", "30m"];
+  const contextFrames = ["1h", "4h", "1d"];
+  const coreReady = coreFrames.every(tf => timeframes[tf].valid && timeframes[tf].fresh);
+  const coreTrends = coreReady ? coreFrames.map(tf => timeframes[tf].trend) : [];
+  const coreAligned = coreReady &&
+    coreTrends.every(trend => trend === "BULLISH") ||
+    coreReady && coreTrends.every(trend => trend === "BEARISH");
+  const direction = coreAligned
+    ? (coreTrends[0] === "BULLISH" ? "BULLISH" : "BEARISH")
+    : "MIXED";
+  const contextReady = contextFrames.every(tf => timeframes[tf].valid && timeframes[tf].fresh);
+  const contextTrends = contextFrames.filter(tf => timeframes[tf].valid && timeframes[tf].fresh)
+    .map(tf => timeframes[tf].trend);
+  const contextConflict = coreAligned && contextTrends.some(trend =>
+    trend !== "SIDEWAYS" && trend !== direction
+  );
+  const m1 = timeframes["1m"];
+  const quote = {
+    connected: connection.connected,
+    quoteFresh: connection.quoteFresh,
+    bid: connection.bid,
+    ask: connection.ask,
+    spreadPoints: number(parseStatusJson(device).spreadPoints),
+    quoteAgeSeconds: connection.quoteAgeSeconds,
+    symbol: connection.symbol || SYMBOL
+  };
+  const qualifiedBias = coreAligned && !contextConflict;
+  const status = !coreReady ? "INCOMPLETE_CORE_DATA" :
+    contextConflict ? "HIGHER_TIMEFRAME_CONFLICT" :
+    !contextReady ? "PARTIAL_CONTEXT" :
+    qualifiedBias ? "ALIGNED" : "MIXED";
+
+  return json({
+    success: true,
+    readOnly: true,
+    executionPolicy: "DEMO_ONLY",
+    generatedAt: isoNow(),
+    symbol: SYMBOL,
+    status,
+    marketBias: qualifiedBias ? direction : "MIXED",
+    coreReady,
+    coreAligned,
+    contextReady,
+    contextConflict,
+    entryTiming: m1.valid && m1.fresh ? m1.trend : "UNAVAILABLE",
+    quote,
+    timeframes,
+    summary: !coreReady
+      ? "Core M5/M15/M30 broker candles must all be valid and fresh before a directional scalp assessment."
+      : contextConflict
+        ? "Higher-timeframe direction conflicts with the M5/M15/M30 setup. Stand aside and reassess."
+        : !contextReady
+          ? "Core data is available, but H1/H4/D1 context is incomplete."
+          : qualifiedBias
+            ? "M5/M15/M30 agree and H1/H4/D1 do not conflict. This is a market-bias assessment, not trade permission."
+            : "Core timeframes are not aligned. Market bias remains mixed.",
+    note: "M1 is entry timing only. H1/H4/D1 are context only. No orders or trade commands are created."
+  });
+}
+
 // MAIN ROUTER
 // ------------------------------------------------------------
 
@@ -4577,6 +4690,10 @@ async function handleRequest(request, env) {
     
     if (method === "GET" && path === "/api/intelligence/feeds") {
       return intelligenceFeedsRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/intelligence/scan") {
+      return liveMultiTimeframeScanRoute(request, env);
     }
 
     if (method === "POST" && path === "/api/mt5/pair-code") {
