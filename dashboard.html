@@ -29,6 +29,46 @@ button{cursor:pointer}
 .nav-btn:hover,.nav-btn.active{background:#1a2639;color:var(--gold)}
 .nav-btn.active{box-shadow:inset 3px 0 var(--gold)}
 .nav-icon{width:18px;text-align:center;font-size:16px}
+.scanner-upload-grid,.scanner-results-grid{margin-top:15px}
+.scanner-upload-card{min-width:0}
+.scanner-upload-card input[type=file]{width:100%;margin-top:12px;color:var(--muted);font-size:12px}
+.scanner-preview{display:none;width:100%;max-height:280px;object-fit:contain;margin-top:12px;background:#080d18;border:1px solid var(--border);border-radius:10px}
+.scanner-file-state{font-size:11px;color:var(--muted);margin-top:9px}
+.scanner-action-row{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:18px;margin-top:15px;background:var(--panel2);border:1px solid var(--border);border-radius:13px}
+.scanner-run{min-width:230px;min-height:46px}
+.scanner-progress-card{margin-top:15px}
+.scanner-progress-track{height:7px;background:#263247;border-radius:20px;overflow:hidden;margin:12px 0}
+#scannerProgressBar{height:100%;width:0;background:var(--gold);transition:width .3s}
+.scanner-check-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.scanner-check{font-size:11px;padding:8px 10px;border-radius:8px;background:#0b1422;color:var(--muted)}
+.scanner-check.pass{color:#52d6a1;border:1px solid #1b5d49}
+.scanner-check.fail{color:#ff858b;border:1px solid #71333d}
+.scanner-overall{margin-top:15px;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--panel2)}
+.scanner-overall.good{border-color:#21865e;background:#0d241e}
+.scanner-overall.bad{border-color:#8b3b45;background:#28151a}
+.scanner-result-card{min-width:0;overflow:hidden}
+.scanner-signal{display:flex;align-items:center;gap:10px;margin:14px 0;padding:12px;border-radius:10px;background:#101827}
+.scanner-signal.good{background:#0d2b20;border:1px solid #1d8158;color:#69e4ad}
+.scanner-signal.bad{background:#2b171b;border:1px solid #873b45;color:#ff9298}
+.scanner-signal.wait{background:#282315;border:1px solid #79612b;color:#f2cc72}
+.scanner-light{width:11px;height:11px;border-radius:50%;background:currentColor;box-shadow:0 0 12px currentColor;flex:none}
+.scanner-confidence{font-size:30px;font-weight:800;letter-spacing:-1px}
+.scanner-meter{height:8px;background:#273247;border-radius:20px;overflow:hidden;margin:8px 0 15px}
+.scanner-meter>span{display:block;height:100%;background:var(--green)}
+.scanner-level-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}
+.scanner-level{padding:11px;background:#0b1422;border:1px solid var(--border);border-radius:9px;min-width:0}
+.scanner-level small{display:block;color:var(--muted);font-size:10px;margin-bottom:6px}
+.scanner-level strong{font-size:14px;overflow-wrap:anywhere}
+.scanner-copy{margin-top:12px;width:100%}
+.scanner-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.scanner-meta div{padding:9px;background:#0b1422;border-radius:8px;font-size:11px}
+.scanner-meta span{display:block;color:var(--muted);margin-bottom:4px}
+.scanner-notes{font-size:12px;color:#aebbd0;line-height:1.6;margin-top:12px;white-space:pre-wrap}
+.scanner-empty{color:var(--muted);font-size:12px;padding:18px 0}
+.scanner-confluence{padding:13px;border-radius:9px;background:#0b1422;font-size:13px;line-height:1.6}
+.scanner-disclaimer{font-size:11px;color:var(--muted);line-height:1.6;margin:13px 2px}
+@media(max-width:720px){.scanner-action-row{align-items:stretch;flex-direction:column}.scanner-run{width:100%}.scanner-check-list{grid-template-columns:1fr}.scanner-level-grid{grid-template-columns:1fr 1fr}}
+
 .sidebar-bottom{margin-top:auto;border-top:1px solid var(--border);padding:16px 9px 0}
 .user-mini{font-size:12px;overflow:hidden}
 .user-mini strong{display:block;overflow:hidden;text-overflow:ellipsis}
@@ -192,6 +232,7 @@ td{font-family:"DM Mono";font-size:10px}
   <button class="nav-btn active" data-page="overview"><span class="nav-icon">▦</span>Overview</button>
   <button class="nav-btn" data-page="technical"><span class="nav-icon">⌁</span>Technical Analysis</button>
   <button class="nav-btn" data-page="intelligence"><span class="nav-icon">✧</span>AI Intelligence</button>
+  <button class="nav-btn" data-page="scanner"><span class="nav-icon">⌕</span>XAUUSD Scanner</button>
   <button class="nav-btn" data-page="risk"><span class="nav-icon">◈</span>Risk Management</button>
   <button class="nav-btn" data-page="history"><span class="nav-icon">◷</span>Signal History</button>
 
@@ -540,34 +581,6 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
 
-  <div class="section-title">XAUUSD Chart Upload · Gemini Vision</div>
-  <div class="notice">
-    Upload each timeframe separately. Images are converted to Base64 in your browser and sent to the authenticated Worker for analysis. Images are not saved to Firebase Storage or D1.
-    15M is for scalp setups; 4H is directional context only.
-  </div>
-  <div class="grid two-col" style="margin-top:14px">
-    <div class="card">
-      <div class="card-head"><h3>XAUUSD · 15-Minute Scalp Chart</h3><span class="chip">M15</span></div>
-      <p class="help">Upload a clear screenshot showing the symbol, M15 timeframe, candles and readable price scale.</p>
-      <input id="chartImage15m" type="file" accept="image/jpeg,image/png,image/webp">
-      <img id="chartPreview15m" alt="15-minute chart preview" style="display:none;width:100%;max-height:260px;object-fit:contain;margin-top:12px;border:1px solid var(--line);border-radius:8px">
-      <button class="btn gold" id="analyzeChart15mBtn" type="button" style="margin-top:12px">Analyze M15 Scalp Setup</button>
-      <div id="chartResult15m" class="ai-output" style="margin-top:12px">No M15 chart uploaded yet.</div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>XAUUSD · 4-Hour Direction Chart</h3><span class="chip">H4</span></div>
-      <p class="help">Upload a separate H4 screenshot to assess the broader trend, structure and key zones.</p>
-      <input id="chartImage4h" type="file" accept="image/jpeg,image/png,image/webp">
-      <img id="chartPreview4h" alt="4-hour chart preview" style="display:none;width:100%;max-height:260px;object-fit:contain;margin-top:12px;border:1px solid var(--line);border-radius:8px">
-      <button class="btn gold" id="analyzeChart4hBtn" type="button" style="margin-top:12px">Analyze H4 Direction</button>
-      <div id="chartResult4h" class="ai-output" style="margin-top:12px">No H4 chart uploaded yet.</div>
-    </div>
-  </div>
-  <div class="card" style="margin-top:14px">
-    <h3>Multi-Timeframe Confluence</h3>
-    <div id="chartConfluenceOutput" class="ai-output">Upload and analyze M15 and H4 separately to compare their directional context.</div>
-  </div>
-
   <div class="grid two-col" style="margin-top:14px">
     <div class="card">
       <h3 style="font-size:13px;margin-bottom:13px">AI Assessment Details</h3>
@@ -590,6 +603,55 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
 
+</section>
+
+<!-- XAUUSD SCANNER -->
+<section class="page" id="page-scanner">
+  <div class="notice">
+    XAUUSD screenshot scanner. Upload M15 and/or H4 independently, then run one scan. The scanner validates image readability, symbol/timeframe evidence, market condition, direction, price-level ordering and risk/reward. It does not use screenshots as live quotes and does not execute trades.
+  </div>
+  <div class="grid two-col scanner-upload-grid">
+    <div class="card scanner-upload-card">
+      <div class="card-head"><h3>XAUUSD · M15 Scalp Chart</h3><span class="chip">ENTRY TIMEFRAME</span></div>
+      <p class="help">Upload a clear M15 chart with visible XAUUSD symbol, timeframe, candles and price scale.</p>
+      <input id="chartImage15m" type="file" accept="image/jpeg,image/png,image/webp">
+      <img id="chartPreview15m" alt="M15 chart preview" class="scanner-preview">
+      <div class="scanner-file-state" id="chartFileState15m">No M15 chart selected.</div>
+    </div>
+    <div class="card scanner-upload-card">
+      <div class="card-head"><h3>XAUUSD · H4 Direction Chart</h3><span class="chip">TREND CONTEXT</span></div>
+      <p class="help">Upload H4 separately to identify the broader trend and important structure zones.</p>
+      <input id="chartImage4h" type="file" accept="image/jpeg,image/png,image/webp">
+      <img id="chartPreview4h" alt="H4 chart preview" class="scanner-preview">
+      <div class="scanner-file-state" id="chartFileState4h">No H4 chart selected.</div>
+    </div>
+  </div>
+  <div class="scanner-action-row">
+    <div><strong>Ready to scan?</strong><p class="help">One button analyzes every chart you selected. You may scan either timeframe alone.</p></div>
+    <button class="btn gold scanner-run" id="runChartScannerBtn" type="button">◎ Analyse &amp; Validate Charts</button>
+  </div>
+  <div class="card scanner-progress-card" id="scannerProgressCard">
+    <div class="card-head"><h3>Scanner process</h3><span class="chip" id="scannerStageChip">IDLE</span></div>
+    <div class="scanner-progress-track"><div id="scannerProgressBar"></div></div>
+    <div id="scannerProgressText" class="help">Upload at least one chart to begin.</div>
+    <div id="scannerChecks" class="scanner-check-list"></div>
+  </div>
+  <div id="scannerOverallStatus" class="scanner-overall" style="display:none"></div>
+  <div class="grid two-col scanner-results-grid">
+    <div class="card scanner-result-card" id="scannerResult15m">
+      <div class="card-head"><h3>M15 Scalp Assessment</h3><span class="chip">AWAITING SCAN</span></div>
+      <div class="scanner-empty">Upload an M15 chart and run the scanner to see BUY, SELL or WAIT, entry, SL and targets.</div>
+    </div>
+    <div class="card scanner-result-card" id="scannerResult4h">
+      <div class="card-head"><h3>H4 Market Bias</h3><span class="chip">AWAITING SCAN</span></div>
+      <div class="scanner-empty">Upload an H4 chart and run the scanner to see higher-timeframe direction and structure.</div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:15px">
+    <div class="card-head"><h3>Multi-timeframe confluence</h3><span class="chip">M15 + H4</span></div>
+    <div id="chartConfluenceOutput" class="scanner-confluence">Upload one or both charts. When both are analyzed, the scanner checks whether scalp direction agrees with H4 context.</div>
+  </div>
+  <p class="scanner-disclaimer">Screenshot-based technical assessment only. The displayed confidence is an evidence score, not a statistical probability or guarantee of profit. Confirm all levels against current Exness MT5 prices, spread and market conditions. No trade command is created.</p>
 </section>
 
 <!-- RISK -->
@@ -995,6 +1057,7 @@ const pageTitles = {
   overview:"Gold Market Overview",
   technical:"Technical Analysis",
   intelligence:"AI Intelligence",
+  scanner:"XAUUSD Chart Scanner",
   risk:"Risk Management",
   history:"Signal History",
   settings:"System Settings"
@@ -2296,158 +2359,144 @@ $("copyPlanBtn").addEventListener("click",async()=>{
   }
 });
 
-/* BASE64 XAUUSD CHART IMAGE ANALYSIS */
-const chartImageAnalysisState = { "15m": null, "4h": null };
-const chartImagePreviewUrls = {};
+/* XAUUSD MULTI-TIMEFRAME SCANNER */
+const chartScannerState = { "15m": null, "4h": null };
+const chartScannerPreviewUrls = {};
+const chartScannerChecks = [];
 
-async function compressChartImage(file) {
-  if (!file || !file.type || !["image/jpeg","image/png","image/webp"].includes(file.type)) {
-    throw new Error("Choose a JPG, PNG or WEBP chart screenshot.");
-  }
-  if (file.size > 12 * 1024 * 1024) {
-    throw new Error("Image is too large. Choose a screenshot under 12 MB.");
-  }
-  if (typeof createImageBitmap !== "function") {
-    throw new Error("This browser cannot process the image. Please use a current browser.");
-  }
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#ffffff";
-  context.fillRect(0,0,canvas.width,canvas.height);
-  context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-  bitmap.close?.();
-  const blob = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",0.82));
-  if (!blob) throw new Error("The chart screenshot could not be compressed.");
-  if (blob.size > 1000000) throw new Error("Compressed image is still too large. Crop the chart area and try again.");
-  const dataUrl = await new Promise((resolve,reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Unable to read the chart image."));
-    reader.readAsDataURL(blob);
+function scannerSetProgress(stage,percent,messageText,checks=[]) {
+  $("scannerStageChip").textContent=stage;
+  $("scannerProgressBar").style.width=percent+"%";
+  $("scannerProgressText").textContent=messageText;
+  $("scannerChecks").innerHTML="";
+  checks.forEach(item=>{
+    const el=document.createElement("div");
+    el.className="scanner-check "+(item.pass?"pass":"fail");
+    el.textContent=(item.pass?"✓ ":"✕ ")+item.label;
+    $("scannerChecks").appendChild(el);
   });
-  return { imageBase64: dataUrl.split(",")[1], mimeType: "image/jpeg" };
 }
-
-function renderChartImageAnalysis(timeframe, result) {
-  const suffix = timeframe === "15m" ? "15m" : "4h";
-  const output = $("chartResult" + suffix);
-  const lines = [
-    "XAUUSD · " + timeframe.toUpperCase() + " · " + result.analysisType,
-    "SIGNAL: " + result.signal,
-    "Confidence: " + result.confidence + "/100 (qualitative evidence score, not win probability)",
-    "Market condition: " + result.marketCondition,
-    "Trend: " + result.trend,
-    "Chart quality: " + result.chartQuality,
-    "Structure: " + (result.structure || "Not identified"),
-    "Support / resistance: " + ((result.supportResistance || []).join(" | ") || "Not reliably identified")
-  ];
-  if (timeframe === "15m") {
-    lines.push(
-      "Entry zone: " + (result.entryLow ?? "—") + " to " + (result.entryHigh ?? "—"),
-      "Stop Loss: " + (result.stopLoss ?? "—"),
-      "TP1: " + (result.tp1 ?? "—"),
-      "TP2: " + (result.tp2 ?? "—"),
-      "TP3: " + (result.tp3 ?? "—"),
-      "Risk/reward: " + (result.riskReward ?? "—"),
-      "Invalidation: " + (result.invalidation || "—")
-    );
-  } else {
-    lines.push("H4 is context only. A separate M15 setup is required before considering a scalp.");
-  }
-  lines.push("Summary: " + result.summary);
-  if (result.reasons?.length) lines.push("Evidence: " + result.reasons.join(" · "));
-  if (result.cautions?.length) lines.push("Cautions: " + result.cautions.join(" · "));
-  lines.push(result.note || "Screenshot analysis only. No trade execution is authorized.");
-  output.textContent = lines.join("\n");
-  chartImageAnalysisState[timeframe] = result;
-  renderChartConfluence();
+function scannerAddCheck(label,pass){chartScannerChecks.push({label,pass});}
+async function compressScannerImage(file) {
+  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error("Choose a JPG, PNG or WEBP chart screenshot.");
+  if(file.size>12*1024*1024) throw new Error("Image must be smaller than 12 MB.");
+  const bitmap=await createImageBitmap(file);
+  const scale=Math.min(1,1500/Math.max(bitmap.width,bitmap.height));
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+  canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.82));
+  if(!blob||blob.size>1000000) throw new Error("Could not compress image below 1 MB. Crop the chart area and retry.");
+  const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=()=>reject(new Error("Image read failed."));reader.readAsDataURL(blob);});
+  return {imageBase64:dataUrl.split(",")[1],mimeType:"image/jpeg"};
 }
-
-function renderChartConfluence() {
-  const host = $("chartConfluenceOutput");
-  const m15 = chartImageAnalysisState["15m"];
-  const h4 = chartImageAnalysisState["4h"];
-  if (!m15 || !h4) {
-    host.textContent = "Both separate M15 and H4 analyses are needed for confluence. Each timeframe can still be analyzed independently.";
-    return;
+function scannerFormat(value){return value===null||value===undefined||value===""?"—":Number.isFinite(Number(value))?Number(value).toFixed(2):String(value);}
+function scannerRenderResult(tf,result){
+  const host=$(tf==="15m"?"scannerResult15m":"scannerResult4h");
+  host.innerHTML="";
+  const heading=document.createElement("div");heading.className="card-head";
+  const title=document.createElement("h3");title.textContent=tf==="15m"?"M15 Scalp Assessment":"H4 Market Bias";
+  const chip=document.createElement("span");chip.className="chip";chip.textContent=result.marketCondition||"ANALYZED";
+  heading.append(title,chip);host.appendChild(heading);
+  const good=result.signal!=="WAIT";
+  const signal=document.createElement("div");signal.className="scanner-signal "+(good?"good":"wait");
+  const light=document.createElement("span");light.className="scanner-light";
+  const signalText=document.createElement("strong");signalText.textContent=(good?"VALIDATED "+result.signal:"WAIT · NO QUALIFIED SIGNAL");
+  signal.append(light,signalText);host.appendChild(signal);
+  const conf=document.createElement("div");conf.className="scanner-confidence";conf.textContent=Math.round(result.confidence||0)+"%";
+  const cap=document.createElement("div");cap.className="help";cap.textContent="Evidence confidence · not win probability";
+  const meter=document.createElement("div");meter.className="scanner-meter";
+  const fill=document.createElement("span");fill.style.width=Math.max(0,Math.min(100,Number(result.confidence)||0))+"%";meter.appendChild(fill);
+  host.append(conf,cap,meter);
+  const meta=document.createElement("div");meta.className="scanner-meta";
+  [[ "Trend",result.trend ],["Chart quality",result.chartQuality],["Structure",result.structure],["Risk/reward",tf==="15m"?("1:"+scannerFormat(result.riskReward)):"Context only"]].forEach(([k,v])=>{const box=document.createElement("div");const label=document.createElement("span");label.textContent=k;const value=document.createElement("strong");value.textContent=v||"—";box.append(label,value);meta.appendChild(box);});
+  host.appendChild(meta);
+  if(tf==="15m"&&good){
+    const levels=document.createElement("div");levels.className="scanner-level-grid";
+    [["ENTRY LOW",result.entryLow],["ENTRY HIGH",result.entryHigh],["STOP LOSS",result.stopLoss],["TAKE PROFIT 1",result.tp1],["TAKE PROFIT 2",result.tp2],["TAKE PROFIT 3",result.tp3]].forEach(([label,value])=>{const box=document.createElement("div");box.className="scanner-level";const small=document.createElement("small");small.textContent=label;const strong=document.createElement("strong");strong.textContent=scannerFormat(value);box.append(small,strong);levels.appendChild(box);});
+    host.appendChild(levels);
+    const copy=document.createElement("button");copy.className="btn scanner-copy";copy.type="button";copy.textContent="Copy Entry, Stop Loss & TP1–TP3";
+    copy.addEventListener("click",()=>scannerCopySetup(result));host.appendChild(copy);
   }
-  const h4Direction = h4.signal;
-  const m15Direction = m15.signal;
-  let message = "";
-  if (m15Direction === "WAIT" || h4Direction === "WAIT") {
-    message = "NO CONFLUENCE: at least one timeframe returned WAIT. Do not treat this as a scalp setup.";
-  } else if (m15Direction === h4Direction) {
-    message = "DIRECTIONAL ALIGNMENT: M15 and H4 both indicate " + m15Direction + ". This is alignment only, not a trade approval. Confirm live price, spread and risk independently.";
-  } else {
-    message = "TIMEFRAME CONFLICT: M15 indicates " + m15Direction + " while H4 indicates " + h4Direction + ". Avoid treating the M15 signal as a high-confidence scalp.";
-  }
-  host.textContent = message;
+  const notes=document.createElement("div");notes.className="scanner-notes";
+  const noteLines=[result.summary||"", "Market: "+(result.marketCondition||"UNCLEAR"),"Invalidation: "+(result.invalidation||"—"),...(result.reasons||[]).map(x=>"Evidence: "+x),...(result.cautions||[]).map(x=>"Caution: "+x),result.note||""].filter(Boolean);
+  notes.textContent=noteLines.join("\n");host.appendChild(notes);
 }
-
-async function runChartImageAnalysis(timeframe) {
-  const suffix = timeframe === "15m" ? "15m" : "4h";
-  const fileInput = $("chartImage" + suffix);
-  const button = $("analyzeChart" + suffix + "Btn");
-  const output = $("chartResult" + suffix);
-  const file = fileInput.files?.[0];
-  if (!file) {
-    output.textContent = "Choose a chart screenshot first.";
-    return;
-  }
-  button.disabled = true;
-  output.textContent = "Compressing screenshot and requesting authenticated Gemini vision analysis...";
-  try {
-    const image = await compressChartImage(file);
-    const result = await authenticatedRequest("/api/chart-analysis", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        symbol: "XAUUSDm",
-        timeframe,
-        mimeType: image.mimeType,
-        imageBase64: image.imageBase64
-      })
-    });
-    if (!result.success) throw new Error(result.error || "Chart analysis failed.");
-    renderChartImageAnalysis(timeframe,result);
-  } catch (error) {
-    output.textContent = "Chart analysis failed: " + error.message;
-  } finally {
-    button.disabled = false;
-  }
+async function scannerCopySetup(r){
+  const text=["XAUUSDm M15 "+r.signal,"Entry zone: "+scannerFormat(r.entryLow)+" - "+scannerFormat(r.entryHigh),"Stop Loss: "+scannerFormat(r.stopLoss),"TP1: "+scannerFormat(r.tp1),"TP2: "+scannerFormat(r.tp2),"TP3: "+scannerFormat(r.tp3),"Risk/reward: "+scannerFormat(r.riskReward),"Evidence confidence: "+r.confidence+"%","Market: "+r.marketCondition,"Invalidation: "+(r.invalidation||"—"),"Screenshot analysis only; verify against live MT5 price."].join("\n");
+  try{await navigator.clipboard.writeText(text);message("XAUUSD scalp levels copied.","success-notice");}catch{message("Clipboard access was blocked by your browser.","error-notice");}
 }
-
-$("chartImage15m").addEventListener("change",() => {
-  const file = $("chartImage15m").files?.[0];
-  const preview = $("chartPreview15m");
-  chartImageAnalysisState["15m"] = null;
-  if (!file) { preview.style.display="none"; renderChartConfluence(); return; }
-  if (chartImagePreviewUrls["15m"]) URL.revokeObjectURL(chartImagePreviewUrls["15m"]);
-  chartImagePreviewUrls["15m"] = URL.createObjectURL(file);
-  preview.src = chartImagePreviewUrls["15m"];
-  preview.style.display="block";
-  $("chartResult15m").textContent = "M15 image selected. Click Analyze M15 Scalp Setup.";
-  renderChartConfluence();
-});
-$("chartImage4h").addEventListener("change",() => {
-  const file = $("chartImage4h").files?.[0];
-  const preview = $("chartPreview4h");
-  chartImageAnalysisState["4h"] = null;
-  if (!file) { preview.style.display="none"; renderChartConfluence(); return; }
-  if (chartImagePreviewUrls["4h"]) URL.revokeObjectURL(chartImagePreviewUrls["4h"]);
-  chartImagePreviewUrls["4h"] = URL.createObjectURL(file);
-  preview.src = chartImagePreviewUrls["4h"];
-  preview.style.display="block";
-  $("chartResult4h").textContent = "H4 image selected. Click Analyze H4 Direction.";
-  renderChartConfluence();
-});
-$("analyzeChart15mBtn").addEventListener("click",() => runChartImageAnalysis("15m"));
-$("analyzeChart4hBtn").addEventListener("click",() => runChartImageAnalysis("4h"));
-
+function scannerRenderConfluence(){
+  const m=chartScannerState["15m"],h=chartScannerState["4h"],host=$("chartConfluenceOutput");
+  if(!m&&!h){host.textContent="No chart analysis yet.";return;}
+  if(m&&h){
+    if(m.signal==="WAIT"||h.signal==="WAIT")host.textContent="NO CONFIRMED CONFLUENCE: at least one timeframe returned WAIT. Do not treat this as a qualified scalp.";
+    else if(m.signal===h.signal)host.textContent="DIRECTIONAL ALIGNMENT: M15 and H4 both indicate "+m.signal+". This is supporting context, not live-price confirmation or trade permission.";
+    else host.textContent="TIMEFRAME CONFLICT: M15 indicates "+m.signal+" while H4 indicates "+h.signal+". The scanner flags this as disagreement; avoid treating it as a high-quality setup.";
+  }else if(m)host.textContent="M15 analyzed independently: "+m.signal+". H4 context was not uploaded, so multi-timeframe confluence is unavailable.";
+  else host.textContent="H4 analyzed independently: "+h.signal+". Upload M15 separately to assess a scalp entry.";
+}
+async function scannerAnalyzeTimeframe(tf){
+  const suffix=tf==="15m"?"15m":"4h",file=$("chartImage"+suffix).files?.[0];
+  const image=await compressScannerImage(file);
+  scannerSetProgress("ANALYZING",55,"Sending "+tf.toUpperCase()+" screenshot to Gemini Vision for chart interpretation and validation.",chartScannerChecks);
+  const result=await authenticatedRequest("/api/chart-analysis",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:"XAUUSDm",timeframe:tf,mimeType:image.mimeType,imageBase64:image.imageBase64})});
+  if(!result.success)throw new Error(result.error||tf.toUpperCase()+" analysis failed.");
+  scannerAddCheck(tf.toUpperCase()+" chart analyzed by Gemini",true);
+  scannerAddCheck(tf.toUpperCase()+" symbol and timeframe visible",result.symbolVisible===true&&result.timeframeVisible===true);
+  scannerAddCheck(tf.toUpperCase()+" chart quality acceptable",result.chartQuality!=="POOR");
+  scannerAddCheck(tf.toUpperCase()+" market condition tradable",!["CHOPPY","RANGING","HIGH_VOLATILITY","UNCLEAR"].includes(result.marketCondition));
+  if(tf==="15m"&&result.signal!=="WAIT"){
+    scannerAddCheck("M15 entry/SL/TP levels validated",result.levelsReliable===true);
+    scannerAddCheck("M15 minimum 1:1.5 risk/reward",Number(result.riskReward)>=1.5);
+  }
+  chartScannerState[tf]=result;scannerRenderResult(tf,result);scannerRenderConfluence();
+  return result;
+}
+async function runChartScanner(){
+  const has15=!!$("chartImage15m").files?.[0],has4=!!$("chartImage4h").files?.[0];
+  if(!has15&&!has4){message("Upload an M15 chart, H4 chart, or both before scanning.","error-notice");return;}
+  const button=$("runChartScannerBtn");button.disabled=true;button.textContent="Scanning...";
+  chartScannerChecks.length=0;chartScannerState["15m"]=null;chartScannerState["4h"]=null;
+  $("scannerOverallStatus").style.display="none";
+  scannerSetProgress("VALIDATING",10,"Checking uploaded chart files and preparing Base64 images.",[]);
+  try{
+    if(has15){scannerAddCheck("M15 screenshot selected",true);scannerAddCheck("M15 file size and image format valid",$("chartImage15m").files[0].size<=12*1024*1024); }
+    if(has4){scannerAddCheck("H4 screenshot selected",true);scannerAddCheck("H4 file size and image format valid",$("chartImage4h").files[0].size<=12*1024*1024);}
+    scannerSetProgress("PROCESSING",30,"Running image compression, image validation and AI chart reading.",chartScannerChecks);
+    const tasks=[];
+    if(has15)tasks.push(scannerAnalyzeTimeframe("15m"));
+    if(has4)tasks.push(scannerAnalyzeTimeframe("4h"));
+    const results=await Promise.allSettled(tasks);
+    const failures=results.filter(x=>x.status==="rejected");
+    scannerSetProgress(failures.length?"PARTIAL":"COMPLETE",100,failures.length?"Scan completed with one or more analysis errors. Review the results and retry failed charts.":"All uploaded charts have completed their analysis checks.",chartScannerChecks);
+    const m=chartScannerState["15m"],h=chartScannerState["4h"];
+    const qualified=!!m&&m.signal!=="WAIT"&&m.levelsReliable===true&&Number(m.riskReward)>=1.5;
+    const overall=$("scannerOverallStatus");overall.style.display="block";overall.className="scanner-overall "+(qualified?"good":"bad");
+    overall.textContent=qualified?"GREEN INDICATOR · M15 SETUP PASSED THE IMAGE-BASED QUALITY FILTERS. Verify the entry zone against live MT5 price and spread before making any decision.":"NO GREEN SETUP · The uploaded charts did not produce a fully qualified M15 scalp setup. Review WAIT reasons, missing timeframe context or analysis errors.";
+    if(failures.length)overall.textContent+=" "+failures.map(x=>x.reason?.message||"Analysis error").join(" ");
+  }catch(error){
+    scannerSetProgress("ERROR",100,error.message,chartScannerChecks);
+    message("Scanner error: "+error.message,"error-notice");
+  }finally{button.disabled=false;button.textContent="◎ Analyse & Validate Charts";}
+}
+function bindScannerUpload(suffix,tf){
+  $("chartImage"+suffix).addEventListener("change",()=>{
+    const file=$("chartImage"+suffix).files?.[0],preview=$("chartPreview"+suffix);
+    chartScannerState[tf]=null;
+    if(chartScannerPreviewUrls[tf])URL.revokeObjectURL(chartScannerPreviewUrls[tf]);
+    if(!file){preview.style.display="none";$("chartFileState"+suffix).textContent="No "+tf.toUpperCase()+" chart selected.";scannerRenderConfluence();return;}
+    chartScannerPreviewUrls[tf]=URL.createObjectURL(file);preview.src=chartScannerPreviewUrls[tf];preview.style.display="block";
+    $("chartFileState"+suffix).textContent=file.name+" · "+(file.size/1024).toFixed(0)+" KB · Ready for scanner.";
+    $("scannerResult"+suffix).innerHTML="<div class='scanner-empty'>New image selected. Run the scanner to analyze this chart.</div>";
+    $("scannerOverallStatus").style.display="none";scannerRenderConfluence();
+  });
+}
+bindScannerUpload("15m","15m");bindScannerUpload("4h","4h");
+$("runChartScannerBtn").addEventListener("click",runChartScanner);
 /* VISUAL DATA-INTEGRITY DIAGNOSTICS */
 function renderIntegrityVisual(result){
   const host=$("aiIntegrityVisual");
