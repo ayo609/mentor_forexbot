@@ -4061,6 +4061,7 @@ For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. 
     tp3: number(parsed.tp3)
   };
   let levelsReliable = parsed.levelsReliable === true;
+  let validatedRiskReward = null;
 
   if (timeframe === "15m" && signal !== "WAIT") {
     const entryMid = levels.entryLow !== null && levels.entryHigh !== null
@@ -4073,6 +4074,12 @@ For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. 
         levels.tp1 !== null && levels.tp2 !== null && levels.tp3 !== null &&
         levels.tp1 < entryMid && levels.tp2 < levels.tp1 && levels.tp3 < levels.tp2;
     if (!directionalLevelsValid || levels.entryLow > levels.entryHigh) levelsReliable = false;
+    if (directionalLevelsValid && levelsReliable) {
+      const riskDistance = Math.abs(entryMid - levels.stopLoss);
+      const rewardDistance = Math.abs(levels.tp1 - entryMid);
+      validatedRiskReward = riskDistance > 0 ? round(rewardDistance / riskDistance, 2) : null;
+      if (validatedRiskReward === null || validatedRiskReward < 1.5) levelsReliable = false;
+    }
   } else {
     levelsReliable = false;
   }
@@ -4080,10 +4087,12 @@ For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. 
   if (
     chartQuality === "POOR" ||
     marketCondition === "CHOPPY" ||
+    marketCondition === "RANGING" ||
     marketCondition === "HIGH_VOLATILITY" ||
     marketCondition === "UNCLEAR" ||
     parsed.symbolVisible !== true ||
     parsed.timeframeVisible !== true ||
+    number(parsed.confidence, 0) < 70 ||
     (timeframe === "15m" && signal !== "WAIT" && !levelsReliable)
   ) {
     signal = "WAIT";
@@ -4112,7 +4121,7 @@ For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. 
     tp3: signal === "BUY" || signal === "SELL" ? levels.tp3 : null,
     levelsReliable: signal !== "WAIT" && levelsReliable,
     invalidation: String(parsed.invalidation || "No reliable invalidation level supplied.").slice(0, 500),
-    riskReward: signal !== "WAIT" ? number(parsed.riskReward) : null,
+    riskReward: signal !== "WAIT" ? validatedRiskReward : null,
     reasons: Array.isArray(parsed.reasons) ? parsed.reasons.slice(0, 8).map(x => String(x).slice(0, 300)) : [],
     cautions: Array.isArray(parsed.cautions) ? parsed.cautions.slice(0, 8).map(x => String(x).slice(0, 300)) : [],
     summary: String(parsed.summary || "No reliable setup identified.").slice(0, 1000),
