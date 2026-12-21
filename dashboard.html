@@ -233,6 +233,11 @@ td{font-family:"DM Mono";font-size:10px}
   <button class="nav-btn" data-page="technical"><span class="nav-icon">⌁</span>Technical Analysis</button>
   <button class="nav-btn" data-page="intelligence"><span class="nav-icon">✧</span>AI Intelligence</button>
   <button class="nav-btn" data-page="scanner"><span class="nav-icon">⌕</span>XAUUSD Scanner</button>
+  <div class="nav-label">FOREX INTELLIGENCE</div>
+  <button class="nav-btn" data-page="calendar"><span class="nav-icon">▦</span>Economic Calendar</button>
+  <button class="nav-btn" data-page="forexnews"><span class="nav-icon">▤</span>Forex News</button>
+  <button class="nav-btn" data-page="globaldata"><span class="nav-icon">◎</span>Global Market Data</button>
+  <button class="nav-btn" data-page="outlook"><span class="nav-icon">✧</span>AI Market Outlook</button>
   <button class="nav-btn" data-page="risk"><span class="nav-icon">◈</span>Risk Management</button>
   <button class="nav-btn" data-page="history"><span class="nav-icon">◷</span>Signal History</button>
 
@@ -849,6 +854,71 @@ td{font-family:"DM Mono";font-size:10px}
 
 </section>
 
+
+<!-- ECONOMIC CALENDAR -->
+<section class="page" id="page-calendar">
+  <div class="notice">Economic event calendar reference. Events are not fabricated or inferred. Forex Factory is linked as the primary free public reference until an authorised structured calendar feed is configured.</div>
+  <div class="grid two-col">
+    <div class="card"><div class="card-head"><h3>Forex Factory Calendar</h3><span class="chip">PUBLIC REFERENCE</span></div>
+      <p class="help">Check high, medium and low-impact events, previous, forecast and actual values, and the event's published time directly at the source.</p>
+      <a class="btn gold" href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener noreferrer">Open Forex Factory Calendar ↗</a>
+      <p class="help" style="margin-top:12px">The dashboard will not copy or republish Forex Factory's calendar database without permission. Future 2027 dates will only be shown when a permitted provider publishes them.</p>
+    </div>
+    <div class="card"><div class="card-head"><h3>Calendar Feed Status</h3><span class="chip" id="calendarFeedStatus">REFERENCE ONLY</span></div>
+      <div class="data-row"><span>Automated structured feed</span><strong>Not connected</strong></div>
+      <div class="data-row"><span>Countdown accuracy</span><strong>Awaiting event feed</strong></div>
+      <div class="data-row"><span>2027 confirmed dates</span><strong>Not loaded</strong></div>
+      <p class="help">A countdown will only appear when an event timestamp comes from a permitted, validated data source.</p>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Calendar integration requirements</h3><span class="chip">DATA INTEGRITY</span></div>
+    <p class="help">Provider must supply event name, currency, impact, UTC timestamp, previous, forecast, actual, revision and source URL. Unscheduled events remain unscheduled; estimates are labelled estimated.</p>
+  </div>
+</section>
+<!-- FOREX NEWS -->
+<section class="page" id="page-forexnews">
+  <div class="notice">Forex headlines are context, not trade signals. Headlines and summaries retain their original source links and publication timestamps.</div>
+  <div class="card"><div class="card-head"><h3>Forex News Feed</h3><button class="btn gold" id="refreshForexNewsBtn" type="button">Refresh News</button></div>
+    <div class="data-row"><span>Provider</span><strong id="newsProviderStatus">Checking</strong></div>
+    <div class="data-row"><span>Last checked</span><strong id="newsLastChecked">—</strong></div>
+    <div id="forexNewsList" class="help">Sign in and refresh to load available Forex headlines.</div>
+  </div>
+</section>
+<!-- GLOBAL MARKET DATA -->
+<section class="page" id="page-globaldata">
+  <div class="notice">External macro data is contextual and may be delayed. Exness MT5 remains the authoritative source for your XAUUSDm executable quote and spread.</div>
+  <div class="grid two-col">
+    <div class="card"><div class="card-head"><h3>U.S. Treasury Yields</h3><span class="chip" id="treasuryStatus">CHECKING</span></div>
+      <div class="data-row"><span>Observation date</span><strong id="treasuryDate">—</strong></div>
+      <div class="data-row"><span>2-year</span><strong id="yield2y">—</strong></div>
+      <div class="data-row"><span>5-year</span><strong id="yield5y">—</strong></div>
+      <div class="data-row"><span>10-year</span><strong id="yield10y">—</strong></div>
+      <div class="data-row"><span>30-year</span><strong id="yield30y">—</strong></div>
+      <p class="help" id="treasuryNote">Daily official Treasury observations, not a tick-by-tick market feed.</p>
+    </div>
+    <div class="card"><div class="card-head"><h3>Other Market Sources</h3><span class="chip">SOURCE CHECK</span></div>
+      <div class="data-row"><span>Exness MT5 XAUUSDm</span><strong>Existing connection</strong></div>
+      <div class="data-row"><span>DXY</span><strong>Not yet connected</strong></div>
+      <div class="data-row"><span>COMEX Gold futures</span><strong>Entitlement required</strong></div>
+      <div class="data-row"><span>Forex news</span><strong id="globalNewsStatus">Checking</strong></div>
+      <p class="help">No third-party price will replace the broker quote. DXY and COMEX integration will only be enabled with a validated provider and clear timestamp/licensing.</p>
+    </div>
+  </div>
+  <button class="btn gold" id="refreshGlobalDataBtn" type="button" style="margin-top:14px">Refresh External Data</button>
+</section>
+<!-- AI MARKET OUTLOOK -->
+<section class="page" id="page-outlook">
+  <div class="notice">Market bias and scalp-entry permission are different outputs. This page currently displays the existing MT5 technical analysis only; external news and macro data are not yet fused into an AI directional forecast.</div>
+  <div class="card"><div class="card-head"><h3>XAUUSDm Market Assessment</h3><button class="btn gold" id="refreshOutlookBtn" type="button">Run Technical Assessment</button></div>
+    <div class="data-row"><span>Assessment state</span><strong id="outlookState">Not run</strong></div>
+    <div class="data-row"><span>Technical direction</span><strong id="outlookDirection">—</strong></div>
+    <div class="data-row"><span>Data quality</span><strong id="outlookQuality">—</strong></div>
+    <div id="outlookReason" class="help">Run an assessment to retrieve the existing Worker analysis.</div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Evidence and limitations</h3><span class="chip">NO FABRICATED SIGNALS</span></div>
+    <p class="help">A full bullish/bearish/mixed forecast requires validated live technical data plus fresh, timestamped news, yields, DXY and event data. Missing inputs must lower confidence or return NO ASSESSMENT—not a guessed direction.</p>
+  </div>
+</section>
 <!-- SETTINGS -->
 <section class="page" id="page-settings">
 
@@ -1058,6 +1128,10 @@ const pageTitles = {
   technical:"Technical Analysis",
   intelligence:"AI Intelligence",
   scanner:"XAUUSD Chart Scanner",
+  calendar:"Economic Calendar",
+  forexnews:"Forex News Intelligence",
+  globaldata:"Global Market Data",
+  outlook:"AI Market Outlook",
   risk:"Risk Management",
   history:"Signal History",
   settings:"System Settings"
@@ -1079,6 +1153,7 @@ document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
     $("sidebar").classList.remove("open");
 
     if(page==="history")loadHistory();
+    if(page==="forexnews"||page==="globaldata")loadIntelligenceFeeds();
     if(page==="settings"&&currentUser)loadMT5Devices();
     if(page==="risk"&&currentUser)loadRiskSettings();
 
@@ -3551,6 +3626,86 @@ $("refreshBtn").addEventListener("click",async()=>{
     message(error.message,"error-notice");
 
   }finally{
+    button.disabled=false;
+  }
+});
+
+
+/* FOREX INTELLIGENCE — additive, read-only dashboard module */
+let intelligenceRefreshBusy = false;
+let lastIntelligencePayload = null;
+
+function formatFeedTime(value) {
+  if(!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+async function loadIntelligenceFeeds() {
+  if(intelligenceRefreshBusy) return;
+  intelligenceRefreshBusy = true;
+  const newsBox = $("forexNewsList");
+  if(newsBox) newsBox.textContent = "Checking connected sources…";
+  try {
+    const payload = await authenticatedRequest("/api/intelligence/feeds");
+    lastIntelligencePayload = payload;
+    const news = payload.feeds?.forexNews || {};
+    const treasury = payload.feeds?.treasuryYields || {};
+    setText("newsProviderStatus", news.status === "connected" ? "CONNECTED" : (news.status || "UNAVAILABLE").toUpperCase());
+    setText("newsLastChecked", formatFeedTime(payload.generatedAt));
+    setText("globalNewsStatus", (news.status || "unavailable").toUpperCase());
+    if(newsBox) {
+      if(news.items?.length) {
+        newsBox.innerHTML = news.items.map(item => {
+          const date = item.publishedAt ? formatFeedTime(item.publishedAt * 1000) : "Time unavailable";
+          const summary = item.summary ? '<p class="help">'+escapeHTML(item.summary)+'</p>' : "";
+          return '<article style="padding:13px 0;border-bottom:1px solid var(--border)">'+
+            '<div class="data-row"><span>'+escapeHTML(item.source)+' · '+escapeHTML(date)+'</span><span>'+(item.ageSeconds !== null ? Math.floor(item.ageSeconds/3600)+'h old' : 'Age unknown')+'</span></div>'+
+            '<strong>'+escapeHTML(item.headline)+'</strong>'+summary+
+            '<a href="'+escapeHTML(item.url)+'" target="_blank" rel="noopener noreferrer">Read original source ↗</a></article>';
+        }).join("");
+      } else {
+        newsBox.textContent = news.message || "No Forex headlines were returned by the provider.";
+      }
+    }
+    if(treasury.status === "connected" && treasury.latest) {
+      setText("treasuryStatus","CONNECTED");
+      setText("treasuryDate", treasury.asOf || "—");
+      setText("yield2y", treasury.latest.twoYear == null ? "N/A" : treasury.latest.twoYear+"%");
+      setText("yield5y", treasury.latest.fiveYear == null ? "N/A" : treasury.latest.fiveYear+"%");
+      setText("yield10y", treasury.latest.tenYear == null ? "N/A" : treasury.latest.tenYear+"%");
+      setText("yield30y", treasury.latest.thirtyYear == null ? "N/A" : treasury.latest.thirtyYear+"%");
+    } else {
+      setText("treasuryStatus","UNAVAILABLE");
+      setText("treasuryNote",treasury.message || "Treasury data could not be validated.");
+    }
+  } catch(error) {
+    if(newsBox) newsBox.textContent = "Feed request failed: "+error.message;
+    setText("newsProviderStatus","ERROR");
+    setText("treasuryStatus","ERROR");
+  } finally {
+    intelligenceRefreshBusy = false;
+  }
+}
+
+$("refreshForexNewsBtn")?.addEventListener("click",loadIntelligenceFeeds);
+$("refreshGlobalDataBtn")?.addEventListener("click",loadIntelligenceFeeds);
+
+$("refreshOutlookBtn")?.addEventListener("click",async()=>{
+  const button=$("refreshOutlookBtn");
+  button.disabled=true;
+  setText("outlookState","ANALYSING MT5 DATA…");
+  try {
+    const result=await authenticatedRequest("/api/analyze");
+    setText("outlookState","TECHNICAL ASSESSMENT RECEIVED");
+    setText("outlookDirection",result.signal || result.trend || "WAIT / UNKNOWN");
+    setText("outlookQuality",result.dataQualityScore == null ? "Unavailable" : result.dataQualityScore+"%");
+    $("outlookReason").textContent=result.reason || result.summary || "Worker returned an assessment without a detailed reason.";
+    $("outlookReason").insertAdjacentHTML("beforeend",'<p class="help" style="margin-top:10px">This is the existing technical assessment, not yet a fused fundamental market-direction forecast. It does not authorize execution.</p>');
+  } catch(error) {
+    setText("outlookState","ASSESSMENT BLOCKED");
+    $("outlookReason").textContent=error.message;
+  } finally {
     button.disabled=false;
   }
 });
