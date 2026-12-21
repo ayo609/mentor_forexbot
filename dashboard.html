@@ -862,7 +862,7 @@ td{font-family:"DM Mono";font-size:10px}
     <div class="card"><div class="card-head"><h3>Forex Factory Calendar</h3><span class="chip">PUBLIC REFERENCE</span></div>
       <p class="help">Check high, medium and low-impact events, previous, forecast and actual values, and the event's published time directly at the source.</p>
       <a class="btn gold" href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener noreferrer">Open Forex Factory Calendar ↗</a>
-      <p class="help" style="margin-top:12px">The dashboard will not copy or republish Forex Factory's calendar database without permission. Future 2027 dates will only be shown when a permitted provider publishes them.</p>
+      <p class="help" style="margin-top:12px">The dashboard will not copy or republish Forex Factory's calendar database without permission. The planned structured source is the MT5 native economic calendar, exported by the EA with event time, impact, previous, forecast and actual values. Future 2027 dates will only be shown when the source actually publishes them.</p>
     </div>
     <div class="card"><div class="card-head"><h3>Calendar Feed Status</h3><span class="chip" id="calendarFeedStatus">REFERENCE ONLY</span></div>
       <div class="data-row"><span>Automated structured feed</span><strong>Not connected</strong></div>
@@ -872,7 +872,7 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
   <div class="card" style="margin-top:14px"><div class="card-head"><h3>Calendar integration requirements</h3><span class="chip">DATA INTEGRITY</span></div>
-    <p class="help">Provider must supply event name, currency, impact, UTC timestamp, previous, forecast, actual, revision and source URL. Unscheduled events remain unscheduled; estimates are labelled estimated.</p>
+    <p class="help">MT5's native calendar supplies event values and importance, using broker trade-server time; the EA bridge must convert timestamps consistently before upload. Provider records must retain event name, currency, impact, event time, previous, forecast, actual, revision and source. Unscheduled events remain unscheduled; estimates are labelled estimated.</p>
   </div>
 </section>
 <!-- FOREX NEWS -->
