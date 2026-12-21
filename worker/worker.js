@@ -4508,7 +4508,10 @@ async function handleRequest(request, env) {
       return chartRoute(request, env);
     }
 
-    if (method === "POST" && path === "/api/chart-analysis") {\n      return chartImageAnalysisRoute(request, env);\n    }\n\n    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
+    if (method === "POST" && path === "/api/chart-analysis") {\n      return chartImageAnalysisRoute(request, env);
+    }
+
+    if ((method === "GET" || method === "POST") && path === "/api/analyze") {
       return analyzeRoute(request, env);
     }
 
