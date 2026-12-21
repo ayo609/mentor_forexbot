@@ -4416,6 +4416,102 @@ async function spotRoute() {
 }
 
 // ------------------------------------------------------------
+
+/* ------------------------------------------------------------
+   FOREX INTELLIGENCE FEEDS — authenticated, read-only.
+   These routes never create trade commands or alter execution.
+------------------------------------------------------------ */
+function xmlValue(block, tag) {
+  const match = block.match(new RegExp("<(?:[\\w.-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?" + tag + ">", "i"));
+  return match ? match[1].replace(/<[^>]+>/g, "").trim() : null;
+}
+
+async function treasuryYieldFeed() {
+  const year = new Date().getUTCFullYear();
+  const url = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value=" + year;
+  const response = await fetch(url, {
+    headers: { "Accept": "application/atom+xml, application/xml, text/xml" },
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error("Treasury feed HTTP " + response.status);
+  const xml = await response.text();
+  const entries = [...xml.matchAll(/<entry[\\s\\S]*?<\\/entry>/gi)].map(m => m[0]);
+  const rows = entries.map(block => ({
+    date: xmlValue(block, "NEW_DATE"),
+    twoYear: number(xmlValue(block, "BC_2YEAR")),
+    fiveYear: number(xmlValue(block, "BC_5YEAR")),
+    tenYear: number(xmlValue(block, "BC_10YEAR")),
+    thirtyYear: number(xmlValue(block, "BC_30YEAR"))
+  })).filter(row => row.date && (row.twoYear !== null || row.tenYear !== null));
+  rows.sort((a,b) => Date.parse(b.date) - Date.parse(a.date));
+  if (!rows.length) throw new Error("Treasury feed returned no parsable yield observations.");
+  return {
+    status: "connected",
+    source: "U.S. Treasury Daily Par Yield Curve",
+    sourceUrl: "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+    asOf: rows[0].date,
+    latest: rows[0],
+    previous: rows[1] || null,
+    observations: rows.length
+  };
+}
+
+async function finnhubForexNews(env) {
+  if (!env.FINNHUB_API_KEY) {
+    return { status: "not_configured", source: "Finnhub", items: [], message: "Add FINNHUB_API_KEY as a Worker secret to enable Forex news." };
+  }
+  const response = await fetch("https://finnhub.io/api/v1/news?category=forex", {
+    headers: { "X-Finnhub-Token": env.FINNHUB_API_KEY, "Accept": "application/json" },
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error("Finnhub news HTTP " + response.status);
+  const raw = await response.json();
+  if (!Array.isArray(raw)) throw new Error("Finnhub returned an unexpected news payload.");
+  const now = unixNow();
+  const items = raw.slice(0, 30).map(item => ({
+    id: String(item.id || ""),
+    headline: String(item.headline || "").slice(0, 500),
+    summary: String(item.summary || "").slice(0, 1800),
+    source: String(item.source || "Finnhub"),
+    url: String(item.url || ""),
+    publishedAt: number(item.datetime),
+    ageSeconds: item.datetime ? Math.max(0, now - number(item.datetime, now)) : null,
+    category: String(item.category || "forex")
+  })).filter(item => item.headline && item.url && /^https?:\\/\\//i.test(item.url));
+  return { status: "connected", source: "Finnhub Forex News", asOf: isoNow(), count: items.length, items };
+}
+
+async function intelligenceFeedsRoute(request, env) {
+  await requireUser(request);
+  const [newsResult, yieldsResult] = await Promise.allSettled([
+    finnhubForexNews(env),
+    treasuryYieldFeed()
+  ]);
+  const news = newsResult.status === "fulfilled"
+    ? newsResult.value
+    : { status: "error", source: "Finnhub", items: [], message: String(newsResult.reason?.message || newsResult.reason) };
+  const treasury = yieldsResult.status === "fulfilled"
+    ? yieldsResult.value
+    : { status: "error", source: "U.S. Treasury", message: String(yieldsResult.reason?.message || yieldsResult.reason) };
+  return json({
+    success: true,
+    readOnly: true,
+    executionPolicy: "DEMO_ONLY",
+    generatedAt: isoNow(),
+    feeds: { forexNews: news, treasuryYields: treasury },
+    calendar: {
+      status: "not_integrated",
+      source: "Forex Factory reference",
+      message: "No authorised, supported automated Forex Factory feed is configured. Open Forex Factory for its current calendar; do not infer or fabricate event records.",
+      url: "https://www.forexfactory.com/calendar"
+    },
+    marketData: {
+      status: "mt5_only",
+      message: "Use paired Exness MT5 telemetry and candle endpoints for authoritative XAUUSDm quotes and technical calculations."
+    }
+  });
+}
+
 // MAIN ROUTER
 // ------------------------------------------------------------
 
@@ -4458,6 +4554,10 @@ async function handleRequest(request, env) {
 
     if (method === "GET" && path === "/api/spot") {
       return spotRoute();
+    }
+    
+    if (method === "GET" && path === "/api/intelligence/feeds") {
+      return intelligenceFeedsRoute(request, env);
     }
 
     if (method === "POST" && path === "/api/mt5/pair-code") {
