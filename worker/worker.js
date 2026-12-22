@@ -2546,6 +2546,45 @@ async function mt5Pair(request, env) {
 // MT5 HEARTBEAT AND TELEMETRY
 // ------------------------------------------------------------
 
+
+async function mt5LiveQuoteRoute(request, env) {
+  const device = await requireDevice(request, env);
+  if (!env.LIVE_QUOTES) return errorResponse("Live quote relay binding LIVE_QUOTES is not configured.", 503);
+  const body = await readJsonBody(request);
+  if (!body) return errorResponse("Invalid live quote payload.");
+  const bid = number(body.bid), ask = number(body.ask);
+  const quoteTimeMs = number(body.quoteTimeMs), spreadPoints = number(body.spreadPoints);
+  if (String(body.symbol || "").toUpperCase() !== SYMBOL || bid === null ||
+      ask === null || bid <= 0 || ask <= bid || quoteTimeMs === null || quoteTimeMs <= 0) {
+    return errorResponse("Invalid XAUUSDm live quote.");
+  }
+  const now = Date.now();
+  if (quoteTimeMs > now + 30000 || now - quoteTimeMs > 15000) {
+    return errorResponse("Live quote timestamp is outside the accepted freshness window.", 409);
+  }
+  const quote = { symbol: SYMBOL, bid, ask, spreadPoints, quoteTimeMs,
+    quoteTime: new Date(quoteTimeMs).toISOString(), deviceId: device.id, source: "Exness MT5" };
+  const id = env.LIVE_QUOTES.idFromName(device.user_uid);
+  const stub = env.LIVE_QUOTES.get(id);
+  const response = await stub.fetch("https://live-quote.internal/publish", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(quote)
+  });
+  const result = await response.json().catch(() => ({}));
+  return json(result, response.status);
+}
+
+async function marketLiveQuoteRoute(request, env) {
+  const user = await requireUser(request);
+  if (!env.LIVE_QUOTES) return errorResponse("Live quote relay binding LIVE_QUOTES is not configured.", 503);
+  const id = env.LIVE_QUOTES.idFromName(user.uid);
+  const stub = env.LIVE_QUOTES.get(id);
+  const response = await stub.fetch("https://live-quote.internal/latest");
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) return json(result, response.status);
+  const quoteTimeMs = number(result.quoteTimeMs, 0);
+  return json({ ...result, ageMs: Math.max(0, Date.now() - quoteTimeMs), stale: Date.now() - quoteTimeMs > 5000 });
+}
+
 async function mt5Heartbeat(request, env) {
   const device = await requireDevice(request, env);
   const body = await readJsonBody(request);
@@ -4346,6 +4385,7 @@ async function diagnosticsRoute(request, env) {
       firebase: true,
       database: Boolean(env.BOT_DB),
       geminiConfigured: Boolean(env.GEMINI_API_KEY),
+        liveQuoteRelayConfigured: Boolean(env.LIVE_QUOTES),
       devicePaired: Boolean(device),
       broker: device
         ? getBrokerConnectionStatus(device)
@@ -4846,6 +4886,14 @@ async function handleRequest(request, env) {
       return mt5Pair(request, env);
     }
 
+    if (method === "POST" && path === "/api/mt5/live-quote") {
+      return mt5LiveQuoteRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/market/live-quote") {
+      return marketLiveQuoteRoute(request, env);
+    }
+
     if (method === "POST" && path === "/api/mt5/heartbeat") {
       return mt5Heartbeat(request, env);
     }
@@ -4971,6 +5019,32 @@ export default {
   }
 };
 
+export class LiveQuoteHub {
+  constructor(state, env) { this.state = state; this.env = env; this.latestQuote = null; }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/publish") {
+      let quote; try { quote = await request.json(); } catch { quote = null; }
+      if (!quote || quote.symbol !== SYMBOL || !Number.isFinite(Number(quote.bid)) ||
+          !Number.isFinite(Number(quote.ask)) || Number(quote.bid) <= 0 ||
+          Number(quote.ask) <= Number(quote.bid) || !Number.isFinite(Number(quote.quoteTimeMs))) {
+        return json({ success: false, error: "Invalid live quote." }, 400);
+      }
+      if (this.latestQuote && Number(quote.quoteTimeMs) <= Number(this.latestQuote.quoteTimeMs)) {
+        return json({ success: true, accepted: false, reason: "Duplicate or older quote." });
+      }
+      this.latestQuote = { ...quote, receivedAtMs: Date.now() };
+      return json({ success: true, accepted: true, symbol: SYMBOL, receivedAtMs: this.latestQuote.receivedAtMs });
+    }
+    if (request.method === "GET" && url.pathname === "/latest") {
+      if (!this.latestQuote) return json({ success: false, available: false, error: "Waiting for the first live MT5 tick." }, 503);
+      const ageMs = Math.max(0, Date.now() - Number(this.latestQuote.quoteTimeMs));
+      return json({ ...this.latestQuote, success: true, available: true, ageMs, stale: ageMs > 5000 });
+    }
+    return json({ success: false, error: "Live quote relay route not found." }, 404);
+  }
+}
+
 // ============================================================
-// END OF WORKER.JS — VERSION 1.76
+// END OF WORKER.JS — VERSION 1.76 + LIVE QUOTE RELAY
 // ============================================================
