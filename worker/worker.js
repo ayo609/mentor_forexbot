@@ -4473,6 +4473,17 @@ async function treasuryYieldFeed() {
   };
 }
 
+function cleanNewsText(value, maxLength = 1800) {
+  return String(value || "")
+    .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
+    .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/\\s+/g, " ").trim().slice(0, maxLength);
+}
+
 async function finnhubForexNews(env) {
   if (!env.FINNHUB_API_KEY) {
     return { status: "not_configured", source: "Finnhub", items: [], message: "Add FINNHUB_API_KEY as a Worker secret to enable Forex news." };
@@ -4487,9 +4498,9 @@ async function finnhubForexNews(env) {
   const now = unixNow();
   const items = raw.slice(0, 30).map(item => ({
     id: String(item.id || ""),
-    headline: String(item.headline || "").slice(0, 500),
-    summary: String(item.summary || "").slice(0, 1800),
-    source: String(item.source || "Finnhub"),
+    headline: cleanNewsText(item.headline, 500),
+    summary: cleanNewsText(item.summary, 1800),
+    source: cleanNewsText(item.source || "Finnhub", 120),
     url: String(item.url || ""),
     publishedAt: number(item.datetime),
     ageSeconds: item.datetime ? Math.max(0, now - number(item.datetime, now)) : null,
@@ -4567,13 +4578,15 @@ async function mt5CalendarUploadRoute(request, env) {
 }
 
 async function fredDailySeries(seriesId, label) {
-  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(seriesId), {
-    headers: { "Accept": "text/csv" }, signal: AbortSignal.timeout(12000)
+  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(seriesId) + "&cosd=2025-01-01, {
+    headers: { "Accept": "text/csv,text/plain;q=0.9,*/*;q=0.8", "User-Agent": "MentorForexBot/1.0" }, signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error("FRED " + seriesId + " HTTP " + response.status);
   const csv = await response.text();
+  if (/^\s*</.test(csv) || /error|not found|forbidden/i.test(csv.slice(0, 300))) throw new Error("FRED returned a non-CSV or error response.");
   const rows = csv.trim().split(/\r?\n/).slice(1)
-    .map(line => line.split(",")).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== ".");
+    .map(line => line.split(","))
+    .filter(parts => parts.length >= 2 && /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) && parts[1] && parts[1] !== "." && number(parts[1]) !== null);
   if (!rows.length) throw new Error("FRED returned no observations for " + seriesId + ".");
   const latest = rows[rows.length - 1], previous = rows.length > 1 ? rows[rows.length - 2] : null;
   return { status: "connected", label, seriesId, asOf: latest[0], value: number(latest[1]),
@@ -4582,13 +4595,15 @@ async function fredDailySeries(seriesId, label) {
 }
 
 async function fredBroadDollarIndex() {
-  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS", {
-    headers: { "Accept": "text/csv" }, signal: AbortSignal.timeout(12000)
+  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS&cosd=2025-01-01", {
+    headers: { "Accept": "text/csv,text/plain;q=0.9,*/*;q=0.8", "User-Agent": "MentorForexBot/1.0" }, signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error("FRED broad-dollar series HTTP " + response.status);
   const csv = await response.text();
+  if (/^\s*</.test(csv) || /error|not found|forbidden/i.test(csv.slice(0, 300))) throw new Error("FRED returned a non-CSV or error response.");
   const rows = csv.trim().split(/\r?\n/).slice(1)
-    .map(line => line.split(",")).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== ".");
+    .map(line => line.split(","))
+    .filter(parts => parts.length >= 2 && /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) && parts[1] && parts[1] !== "." && number(parts[1]) !== null);
   if (!rows.length) throw new Error("FRED returned no usable broad-dollar observations.");
   const latest = rows[rows.length - 1], previous = rows.length > 1 ? rows[rows.length - 2] : null;
   return {
