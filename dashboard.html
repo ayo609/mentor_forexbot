@@ -1586,6 +1586,7 @@ async function loadCandles(tf=currentTF){
   // Clear the previous chart first so failed requests cannot leave old candles looking current.
   latestCandles=[];
   latestCandlePayload=null;
+  liveQuoteLastTimestamp=0;
   if(candleSeries)candleSeries.setData([]);
   if(ema20Series)ema20Series.setData([]);
   if(ema50Series)ema50Series.setData([]);
