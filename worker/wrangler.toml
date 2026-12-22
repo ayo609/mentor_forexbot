@@ -10,6 +10,14 @@ keep_vars = true
 # FINNHUB_API_KEY (set with: npx wrangler secret put FINNHUB_API_KEY)
 # Do not place secret values in this file or commit them to GitHub.
 
+[[durable_objects.bindings]]
+name = "LIVE_QUOTES"
+class_name = "LiveQuoteHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveQuoteHub"]
+
 
 [[d1_databases]]
 binding = "BOT_DB"
