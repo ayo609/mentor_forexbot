@@ -4733,10 +4733,20 @@ async function liveMultiTimeframeScanRoute(request, env) {
     symbol: connection.symbol || SYMBOL
   };
   const qualifiedBias = coreAligned && !contextConflict;
+  const m1Confirms = m1.valid && m1.fresh && m1.trend === direction;
+  const scalpDecision = qualifiedBias && contextReady && m1Confirms
+    ? (direction === "BULLISH" ? "BUY" : "SELL")
+    : "WAIT";
+  // This is a transparent timeframe-confluence score, not a statistically calibrated win probability.
+  const coreScore = coreReady && coreAligned ? 45 : 0;
+  const contextScore = contextReady ? (contextConflict ? 0 : 35) : 0;
+  const entryScore = m1Confirms ? 20 : 0;
+  const confluenceScore = Math.min(100, coreScore + contextScore + entryScore);
   const status = !coreReady ? "INCOMPLETE_CORE_DATA" :
     contextConflict ? "HIGHER_TIMEFRAME_CONFLICT" :
     !contextReady ? "PARTIAL_CONTEXT" :
-    qualifiedBias ? "ALIGNED" : "MIXED";
+    !qualifiedBias ? "MIXED" :
+    !m1Confirms ? "WAIT_FOR_M1_CONFIRMATION" : "ALIGNED_SCALP_SETUP";
 
   return json({
     success: true,
@@ -4746,11 +4756,15 @@ async function liveMultiTimeframeScanRoute(request, env) {
     symbol: SYMBOL,
     status,
     marketBias: qualifiedBias ? direction : "MIXED",
+    scalpDecision,
+    confluenceScore,
+    confidenceMeaning: "Timeframe confluence only; not a win probability and not trade permission.",
     coreReady,
     coreAligned,
     contextReady,
     contextConflict,
     entryTiming: m1.valid && m1.fresh ? m1.trend : "UNAVAILABLE",
+    m1Confirms,
     quote,
     timeframes,
     summary: !coreReady
@@ -4759,10 +4773,12 @@ async function liveMultiTimeframeScanRoute(request, env) {
         ? "Higher-timeframe direction conflicts with the M5/M15/M30 setup. Stand aside and reassess."
         : !contextReady
           ? "Core data is available, but H1/H4/D1 context is incomplete."
-          : qualifiedBias
-            ? "M5/M15/M30 agree and H1/H4/D1 do not conflict. This is a market-bias assessment, not trade permission."
-            : "Core timeframes are not aligned. Market bias remains mixed.",
-    note: "M1 is entry timing only. H1/H4/D1 are context only. No orders or trade commands are created."
+          : !qualifiedBias
+            ? "Core timeframes are not aligned. Market bias remains mixed."
+            : !m1Confirms
+              ? "The higher-timeframe bias is aligned, but M1 has not confirmed the entry direction. Wait."
+              : "M1 entry timing, M5/M15/M30 core direction and H1/H4/D1 context agree. This is a scalp setup assessment, not trade permission.",
+    note: "M1 confirms entry timing; M5/M15/M30 establish the core setup; H1/H4/D1 provide context. The confluence score is not a probability of profit. No orders or trade commands are created."
   });
 }
 
