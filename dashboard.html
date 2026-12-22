@@ -482,7 +482,17 @@ td{font-family:"DM Mono";font-size:10px}
     Technical analysis uses actual Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor. M1, M5, M15 and M30 are broker timeframes; H1, H4 and D1 are also accepted. A timeframe appears only after the EA has uploaded valid candles. External XAUS spot is a separate reference, never the broker quote.
   </div>
 
-  <div class="card">
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><h3>Live XAUUSDm Chart Scanner</h3><span class="chip" id="technicalScanStatus">STANDBY</span></div>
+    <p class="help">Scan actual MT5 chart data across M1, M5, M15, M30, H1, H4 and D1. No screenshot is required for this live scan.</p>
+    <button class="btn gold" id="runTechnicalLiveScanBtn" type="button">◎ SCAN LIVE CHART</button>
+    <p class="help" id="technicalScanSummary" style="margin-top:10px">Waiting for a live scan.</p>
+    <div class="live-tf-grid" id="technicalLiveTimeframeGrid">
+      <div class="live-tf-tile wait"><strong>M1</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>M5</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>H1</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>H4</strong><b>WAITING</b><small>Awaiting scan</small></div><div class="live-tf-tile wait"><strong>D1</strong><b>WAITING</b><small>Awaiting scan</small></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
     <div class="card-head">
       <h3>Technical Analysis</h3>
       <button class="btn gold" id="runMultiBtn">Analyze Selected Timeframe</button>
@@ -917,23 +927,17 @@ td{font-family:"DM Mono";font-size:10px}
 
 <!-- ECONOMIC CALENDAR -->
 <section class="page" id="page-calendar">
-  <div class="notice">Economic event calendar reference. Events are not fabricated or inferred. Forex Factory is linked as the primary free public reference until an authorised structured calendar feed is configured.</div>
-  <div class="grid two-col">
-    <div class="card"><div class="card-head"><h3>Forex Factory Calendar</h3><span class="chip">PUBLIC REFERENCE</span></div>
-      <p class="help">Check high, medium and low-impact events, previous, forecast and actual values, and the event's published time directly at the source.</p>
-      <a class="btn gold" href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener noreferrer">Open Forex Factory Calendar ↗</a>
-      <p class="help" style="margin-top:12px">The dashboard will not copy or republish Forex Factory's calendar database without permission. The planned structured source is the MT5 native economic calendar, exported by the EA with event time, impact, previous, forecast and actual values. Future 2027 dates will only be shown when the source actually publishes them.</p>
-    </div>
-    <div class="card"><div class="card-head"><h3>Calendar Feed Status</h3><span class="chip" id="calendarFeedStatus">REFERENCE ONLY</span></div>
-      <div class="data-row"><span>Automated structured feed</span><strong>Not connected</strong></div>
-      <div class="data-row"><span>Countdown accuracy</span><strong>Awaiting event feed</strong></div>
-      <div class="data-row"><span>2027 confirmed dates</span><strong>Not loaded</strong></div>
-      <p class="help">A countdown will only appear when an event timestamp comes from a permitted, validated data source.</p>
-    </div>
+  <div class="notice">Events are supplied by the paired MT5 terminal's native economic calendar. Times are normalized from broker server time and displayed in your local timezone. No sample events or Forex Factory scraping are used.</div>
+  <div class="card"><div class="card-head"><h3>Economic Calendar · Next 7 Days</h3><span class="chip" id="calendarFeedStatus">CHECKING</span></div>
+    <div class="data-row"><span>Provider</span><strong id="calendarProvider">MetaTrader 5 native calendar</strong></div>
+    <div class="data-row"><span>Last update</span><strong id="calendarLastUpdated">—</strong></div>
+    <div class="data-row"><span>Events received</span><strong id="calendarEventCount">—</strong></div>
+    <p class="help" id="calendarConnectionDetail">Waiting for the MT5 calendar bridge.</p>
   </div>
-  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Calendar integration requirements</h3><span class="chip">DATA INTEGRITY</span></div>
-    <p class="help">MT5's native calendar supplies event values and importance, using broker trade-server time; the EA bridge must convert timestamps consistently before upload. Provider records must retain event name, currency, impact, event time, previous, forecast, actual, revision and source. Unscheduled events remain unscheduled; estimates are labelled estimated.</p>
+  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Upcoming Events &amp; Countdown</h3><small>USD and major FX currencies · all impact levels</small></div>
+    <div id="calendarEventsList" class="help">Events will appear after the updated EA uploads its first snapshot.</div>
   </div>
+  <p class="help" style="margin-top:12px">Forex Factory does not publish a documented public developer API. Finnhub's economic-calendar endpoint is Premium. This integration uses the native MT5 calendar already available in the terminal instead of pretending an unsupported endpoint is connected.</p>
 </section>
 <!-- FOREX NEWS -->
 <section class="page" id="page-forexnews">
@@ -943,25 +947,41 @@ td{font-family:"DM Mono";font-size:10px}
     <div class="data-row"><span>Last checked</span><strong id="newsLastChecked">—</strong></div>
     <div id="forexNewsList" class="help">Sign in and refresh to load available Forex headlines.</div>
   </div>
+  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Connect the Forex News API</h3><span class="chip">ONE-TIME SETUP</span></div>
+    <ol class="help" style="padding-left:20px;line-height:1.9">
+      <li>Open <a href="https://finnhub.io/register" target="_blank" rel="noopener noreferrer">Finnhub registration</a> and create a free account.</li>
+      <li>Open your Finnhub dashboard and copy your API key.</li>
+      <li>In Cloudflare, open Workers &amp; Pages → your MentorForexBot Worker → Settings → Variables and Secrets.</li>
+      <li>Add a secret named <strong>FINNHUB_API_KEY</strong>, paste the key as its value, and save.</li>
+      <li>Refresh Forex News. Keep the key in Cloudflare only; never put it in dashboard HTML or GitHub.</li>
+    </ol>
+    <p class="help">The free key is subject to Finnhub's plan limits. Its economic-calendar endpoint is Premium and is not used here.</p>
+    <p class="help">Official docs: <a href="https://finnhub.io/docs/api" target="_blank" rel="noopener noreferrer">Finnhub API documentation ↗</a></p>
+  </div>
 </section>
 <!-- GLOBAL MARKET DATA -->
 <section class="page" id="page-globaldata">
-  <div class="notice">External macro data is contextual and may be delayed. Exness MT5 remains the authoritative source for your XAUUSDm executable quote and spread.</div>
+  <div class="notice">External macro feeds are contextual and may be delayed. Exness MT5 XAUUSDm remains the only authoritative execution quote. External prices never replace broker prices.</div>
   <div class="grid two-col">
     <div class="card"><div class="card-head"><h3>U.S. Treasury Yields</h3><span class="chip" id="treasuryStatus">CHECKING</span></div>
       <div class="data-row"><span>Observation date</span><strong id="treasuryDate">—</strong></div>
-      <div class="data-row"><span>2-year</span><strong id="yield2y">—</strong></div>
-      <div class="data-row"><span>5-year</span><strong id="yield5y">—</strong></div>
-      <div class="data-row"><span>10-year</span><strong id="yield10y">—</strong></div>
-      <div class="data-row"><span>30-year</span><strong id="yield30y">—</strong></div>
+      <div class="data-row"><span>2-year</span><strong id="yield2y">—</strong></div><div class="data-row"><span>5-year</span><strong id="yield5y">—</strong></div>
+      <div class="data-row"><span>10-year</span><strong id="yield10y">—</strong></div><div class="data-row"><span>30-year</span><strong id="yield30y">—</strong></div>
       <p class="help" id="treasuryNote">Daily official Treasury observations, not a tick-by-tick market feed.</p>
     </div>
-    <div class="card"><div class="card-head"><h3>Other Market Sources</h3><span class="chip">SOURCE CHECK</span></div>
-      <div class="data-row"><span>Exness MT5 XAUUSDm</span><strong>Existing connection</strong></div>
-      <div class="data-row"><span>DXY</span><strong>Not yet connected</strong></div>
-      <div class="data-row"><span>COMEX Gold futures</span><strong>Entitlement required</strong></div>
-      <div class="data-row"><span>Forex news</span><strong id="globalNewsStatus">Checking</strong></div>
-      <p class="help">No third-party price will replace the broker quote. DXY and COMEX integration will only be enabled with a validated provider and clear timestamp/licensing.</p>
+    <div class="card"><div class="card-head"><h3>Broad U.S. Dollar Index</h3><span class="chip" id="broadDollarStatus">CHECKING</span></div>
+      <div class="metric-value" id="broadDollarValue">—</div>
+      <div class="data-row"><span>Observation date</span><strong id="broadDollarDate">—</strong></div><div class="data-row"><span>Previous observation</span><strong id="broadDollarPrevious">—</strong></div>
+      <p class="help" id="broadDollarNote">FRED DTWEXBGS is a daily broad trade-weighted USD index, not the ICE DXY index.</p>
+    </div>
+  </div>
+  <div class="grid two-col" style="margin-top:14px">
+    <div class="card"><div class="card-head"><h3>COMEX Gold Futures</h3><span class="chip" id="comexStatus">NOT CONFIGURED</span></div>
+      <div class="data-row"><span>Provider</span><strong id="comexProvider">No licensed feed configured</strong></div><div class="data-row"><span>Latest price</span><strong id="comexPrice">—</strong></div>
+      <p class="help" id="comexNote">A licensed futures entitlement is required. No synthetic or unverified COMEX price is displayed.</p>
+    </div>
+    <div class="card"><div class="card-head"><h3>Forex News Provider</h3><span class="chip" id="globalNewsStatus">CHECKING</span></div>
+      <p class="help">Finnhub news is shown when FINNHUB_API_KEY is configured as a Cloudflare Worker secret. See the Forex News page for setup instructions.</p>
     </div>
   </div>
   <button class="btn gold" id="refreshGlobalDataBtn" type="button" style="margin-top:14px">Refresh External Data</button>
@@ -1214,10 +1234,10 @@ document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
 
     $("sidebar").classList.remove("open");
 
-    if(page==="scanner")startLiveScannerMonitoring();
+    if(page==="scanner"||page==="technical")startLiveScannerMonitoring();
     else stopLiveScannerMonitoring();
     if(page==="history")loadHistory();
-    if(page==="forexnews"||page==="globaldata")loadIntelligenceFeeds();
+    if(page==="forexnews"||page==="globaldata"||page==="calendar")loadIntelligenceFeeds();
     if(page==="settings"&&currentUser)loadMT5Devices();
     if(page==="risk"&&currentUser)loadRiskSettings();
 
@@ -2502,8 +2522,8 @@ $("copyPlanBtn").addEventListener("click",async()=>{
 let liveScannerTimer=null;
 let liveScannerBusy=false;
 const liveFrameLabels={"1m":"M1","5m":"M5","15m":"M15","30m":"M30","1h":"H1","4h":"H4","1d":"D1"};
-function renderLiveTimeframes(data){
-  const host=$("liveTimeframeGrid");host.replaceChildren();
+function renderLiveTimeframes(data,hostId="liveTimeframeGrid"){
+  const host=$(hostId);if(!host)return;host.replaceChildren();
   Object.keys(liveFrameLabels).forEach(tf=>{
     const item=data?.[tf]||{};
     const fresh=item.valid===true&&item.fresh===true;
@@ -2528,7 +2548,7 @@ async function runLiveScanner(){
   try{
     const result=await authenticatedRequest("/api/intelligence/scan");
     if(result.success!==true)throw new Error(result.error||"Live scanner request failed.");
-    renderLiveTimeframes(result.timeframes);
+    renderLiveTimeframes(result.timeframes);\n    renderLiveTimeframes(result.timeframes,"technicalLiveTimeframeGrid");\n    setText("technicalScanStatus",result.status||"SCAN COMPLETE");\n    setText("technicalScanSummary",result.summary||"Scan complete.");
     const bias=result.marketBias||"MIXED";
     $("liveScanBias").textContent=bias;
     $("liveScanBias").className="metric-value "+(bias==="BULLISH"?"green":bias==="BEARISH"?"red":"");
@@ -2540,11 +2560,11 @@ async function runLiveScanner(){
     $("liveScanEntryTiming").textContent=result.entryTiming||"Unavailable";
     $("liveScanDetails").textContent=(result.note||"Read-only scan.")+" Status: "+(result.status||"UNKNOWN")+". H1/H4/D1 context "+(result.contextReady?"complete":"incomplete")+".";
     $("liveScanUpdated").textContent="Updated "+new Date(result.generatedAt||Date.now()).toLocaleTimeString();
-    status.className="live-scan-status online";status.textContent="SCAN COMPLETE · "+(result.status||"READ ONLY");
+    status.className="live-scan-status online";status.textContent="SCAN COMPLETE · "+(result.status||"READ ONLY");\n    return result;
   }catch(error){
     status.className="live-scan-status error";status.textContent="SCAN ERROR";
     $("liveScanSummary").textContent=error.message;
-    $("liveScanUpdated").textContent="Refresh after checking MT5 connection.";
+    $("liveScanUpdated").textContent="Refresh after checking MT5 connection.";\n    setText("technicalScanStatus","SCAN ERROR");setText("technicalScanSummary",error.message);\n    return null;
   }finally{
     engine.classList.remove("active");btn.disabled=false;btn.textContent="REFRESH 7-TF SCAN";liveScannerBusy=false;
   }
@@ -2557,7 +2577,7 @@ function startLiveScannerMonitoring(){
 function stopLiveScannerMonitoring(){
   if(liveScannerTimer){clearInterval(liveScannerTimer);liveScannerTimer=null;}
 }
-$("runLiveScanBtn").addEventListener("click",runLiveScanner);
+$("runLiveScanBtn").addEventListener("click",runLiveScanner);\n$("runTechnicalLiveScanBtn")?.addEventListener("click",async()=>{const b=$("runTechnicalLiveScanBtn");b.disabled=true;b.textContent="SCANNING LIVE CHART…";try{await runLiveScanner();}finally{b.disabled=false;b.textContent="◎ SCAN LIVE CHART";}});
 
 /* XAUUSD MULTI-TIMEFRAME SCANNER */
 const chartScannerState = { "15m": null, "4h": null };
@@ -2657,8 +2677,13 @@ async function scannerAnalyzeTimeframe(tf){
   return result;
 }
 async function runChartScanner(){
+  const liveResult=await runLiveScanner();
   const has15=!!$("chartImage15m").files?.[0],has4=!!$("chartImage4h").files?.[0];
-  if(!has15&&!has4){message("Upload an M15 chart, H4 chart, or both before scanning.","error-notice");return;}
+  if(!has15&&!has4){
+    if(liveResult){$("scannerOverallStatus").style.display="block";$("scannerOverallStatus").className="scanner-overall "+(liveResult.marketBias==="MIXED"?"bad":"good");$("scannerOverallStatus").textContent="LIVE MT5 CHART SCAN COMPLETE · "+(liveResult.marketBias||"MIXED")+" · "+(liveResult.summary||"Review the seven timeframe readings above.");scannerSetProgress("LIVE SCAN COMPLETE",100,"Live broker candles scanned across seven timeframes. Screenshot analysis is optional.",chartScannerChecks);}
+    else message("Live scan could not complete. Check the MT5 pairing and Worker connection.","error-notice");
+    return;
+  }
   const button=$("runChartScannerBtn");button.disabled=true;button.textContent="Scanning...";
   chartScannerChecks.length=0;chartScannerState["15m"]=null;chartScannerState["4h"]=null;
   $("scannerOverallStatus").style.display="none";
