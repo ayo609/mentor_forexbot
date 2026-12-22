@@ -4541,7 +4541,9 @@ async function mt5CalendarUploadRoute(request, env) {
     currency: String(item.currency || "").slice(0, 8).toUpperCase(),
     country: String(item.country || "").slice(0, 80),
     impact: String(item.impact || "NONE").toUpperCase(),
-    actual: number(item.actual), forecast: number(item.forecast), previous: number(item.previous),
+    actual: item.actual === null || item.actual === undefined ? null : number(item.actual),
+    forecast: item.forecast === null || item.forecast === undefined ? null : number(item.forecast),
+    previous: item.previous === null || item.previous === undefined ? null : number(item.previous),
     unit: String(item.unit || "").slice(0, 32),
     source: "MetaTrader 5 native economic calendar"
   })).filter(item => item.eventId && item.eventTime !== null && item.name &&
