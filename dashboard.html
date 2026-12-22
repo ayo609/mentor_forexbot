@@ -3791,6 +3791,60 @@ function formatFeedTime(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }
 
+let calendarCountdownTimer = null;
+let currentCalendarEvents = [];
+
+function countdownLabel(seconds) {
+  let value=Math.max(0,Math.floor(Number(seconds)||0));
+  const days=Math.floor(value/86400);value%=86400;
+  const hours=Math.floor(value/3600);value%=3600;
+  const minutes=Math.floor(value/60);const secs=value%60;
+  return (days?days+"d ":"")+(hours?hours+"h ":"")+(minutes?minutes+"m ":"")+secs+"s";
+}
+
+function renderCalendarEvents(calendar) {
+  const host=$("calendarEventsList");
+  if(!host)return;
+  currentCalendarEvents=Array.isArray(calendar?.events)?calendar.events:[];
+  setText("calendarProvider",calendar?.source||"MetaTrader 5 native calendar");
+  setText("calendarLastUpdated",formatFeedTime(calendar?.updatedAt));
+  setText("calendarEventCount",String(calendar?.count??currentCalendarEvents.length));
+  setText("calendarConnectionDetail",calendar?.message||"Calendar status unavailable.");
+  const state=String(calendar?.status||"unavailable").toUpperCase().replaceAll("_"," ");
+  setText("calendarFeedStatus",state);
+  if(calendar?.status==="connected"||calendar?.status==="connected_no_upcoming_events") {
+    $("calendarFeedStatus").style.color="#20c77a";
+  } else {
+    $("calendarFeedStatus").style.color="#f0b35a";
+  }
+  if(!currentCalendarEvents.length) {
+    host.textContent=calendar?.message||"No validated calendar events were returned.";
+  } else {
+    host.innerHTML=currentCalendarEvents.map((event,index)=>{
+      const when=event.eventTime?new Date(Number(event.eventTime)*1000).toLocaleString():"Time unavailable";
+      const impact=String(event.impact||"").toUpperCase();
+      const values=[
+        ["Previous",event.previous],["Forecast",event.forecast],["Actual",event.actual]
+      ].map(([k,v])=>'<span>'+k+': <strong>'+(v===null||v===undefined?"—":escapeHTML(v))+'</strong></span>').join(" · ");
+      return '<article class="calendar-event-row" data-calendar-index="'+index+'" style="padding:14px 0;border-bottom:1px solid var(--border)">'+
+        '<div class="data-row"><strong>'+escapeHTML(event.currency||"")+' · '+escapeHTML(impact)+' IMPACT</strong><span>'+escapeHTML(when)+'</span></div>'+
+        '<strong>'+escapeHTML(event.name||"Unnamed event")+'</strong>'+
+        '<p class="help">'+escapeHTML(event.country||"")+' · '+values+'</p>'+
+        '<div class="metric-sub" id="calendarCountdown'+index+'">'+(event.isPast?"Released":countdownLabel(event.countdownSeconds))+'</div>'+
+      '</article>';
+    }).join("");
+  }
+  if(calendarCountdownTimer)clearInterval(calendarCountdownTimer);
+  calendarCountdownTimer=setInterval(()=>{
+    currentCalendarEvents.forEach((event,index)=>{
+      const node=$("calendarCountdown"+index);
+      if(!node)return;
+      const remaining=Number(event.eventTime)-Math.floor(Date.now()/1000);
+      node.textContent=remaining<=0?"Event time reached":countdownLabel(remaining);
+    });
+  },1000);
+}
+
 async function loadIntelligenceFeeds() {
   if(intelligenceRefreshBusy) return;
   intelligenceRefreshBusy = true;
@@ -3801,9 +3855,11 @@ async function loadIntelligenceFeeds() {
     lastIntelligencePayload = payload;
     const news = payload.feeds?.forexNews || {};
     const treasury = payload.feeds?.treasuryYields || {};
-    setText("newsProviderStatus", news.status === "connected" ? "CONNECTED" : (news.status || "UNAVAILABLE").toUpperCase());
+    const calendar = payload.calendar || {};
+    const market = payload.marketData || {};
+    setText("newsProviderStatus", news.status === "connected" ? "CONNECTED" : (news.status || "UNAVAILABLE").toUpperCase().replaceAll("_"," "));
     setText("newsLastChecked", formatFeedTime(payload.generatedAt));
-    setText("globalNewsStatus", (news.status || "unavailable").toUpperCase());
+    setText("globalNewsStatus", (news.status || "unavailable").toUpperCase().replaceAll("_"," "));
     if(newsBox) {
       if(news.items?.length) {
         newsBox.innerHTML = news.items.map(item => {
@@ -3829,10 +3885,25 @@ async function loadIntelligenceFeeds() {
       setText("treasuryStatus","UNAVAILABLE");
       setText("treasuryNote",treasury.message || "Treasury data could not be validated.");
     }
+    renderCalendarEvents(calendar);
+    const dollar=market.broadDollarIndex||{};
+    setText("broadDollarStatus",String(dollar.status||"UNAVAILABLE").toUpperCase());
+    setText("broadDollarValue",dollar.value==null?"—":Number(dollar.value).toFixed(4));
+    setText("broadDollarDate",dollar.asOf||"—");
+    setText("broadDollarPrevious",dollar.previousValue==null?"—":Number(dollar.previousValue).toFixed(4)+" ("+(dollar.previousDate||"")+")");
+    setText("broadDollarNote",dollar.note||dollar.message||"FRED data unavailable.");
+    const comex=market.comexGoldFutures||{};
+    setText("comexStatus",String(comex.status||"UNAVAILABLE").toUpperCase().replaceAll("_"," "));
+    setText("comexProvider",comex.source||"No licensed feed configured");
+    setText("comexPrice",comex.price==null?"—":comex.price);
+    setText("comexNote",comex.message||"COMEX data provider is not configured.");
   } catch(error) {
     if(newsBox) newsBox.textContent = "Feed request failed: "+error.message;
     setText("newsProviderStatus","ERROR");
     setText("treasuryStatus","ERROR");
+    setText("calendarFeedStatus","ERROR");
+    setText("calendarConnectionDetail",error.message);
+    setText("broadDollarStatus","ERROR");
   } finally {
     intelligenceRefreshBusy = false;
   }
