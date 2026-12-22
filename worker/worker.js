@@ -4498,35 +4498,116 @@ async function finnhubForexNews(env) {
   return { status: "connected", source: "Finnhub Forex News", asOf: isoNow(), count: items.length, items };
 }
 
+async function readMt5CalendarSnapshot(db, userUid, device) {
+  const row = await db.prepare(`
+    SELECT events_json, updated_at FROM mt5_calendar_snapshots
+    WHERE user_uid = ? AND device_id = ? LIMIT 1
+  `).bind(userUid, device.id).first().catch(() => null);
+  if (!row) return {
+    status: "not_connected", source: "MetaTrader 5 native economic calendar",
+    events: [], message: "The MT5 calendar bridge has not uploaded an event snapshot. Update and attach the calendar-enabled MentorForexBot EA."
+  };
+  let raw = [];
+  try { raw = JSON.parse(row.events_json || "[]"); } catch { raw = []; }
+  const updatedAt = toUnixSeconds(row.updated_at);
+  const ageSeconds = updatedAt === null ? null : Math.max(0, unixNow() - updatedAt);
+  const fresh = ageSeconds !== null && ageSeconds <= 3600;
+  const events = (Array.isArray(raw) ? raw : [])
+    .filter(item => number(item.eventTime) !== null &&
+      number(item.eventTime) >= unixNow() - 86400 &&
+      number(item.eventTime) <= unixNow() + 14 * 86400)
+    .map(item => ({ ...item, countdownSeconds: Math.max(0, number(item.eventTime, unixNow()) - unixNow()), isPast: number(item.eventTime, 0) < unixNow() }))
+    .sort((a, b) => number(a.eventTime, 0) - number(b.eventTime, 0));
+  return {
+    status: fresh && events.length ? "connected" : fresh ? "connected_no_upcoming_events" : "stale",
+    source: "MetaTrader 5 native economic calendar", updatedAt: row.updated_at || null,
+    ageSeconds, count: events.length, events,
+    message: !fresh
+      ? "The last MT5 calendar snapshot is older than one hour. Check that the paired EA is running and can read the terminal calendar."
+      : events.length
+        ? "Events are supplied by the MT5 terminal calendar. Times are normalized to UTC."
+        : "The MT5 calendar is connected, but it returned no events in the selected display window."
+  };
+}
+
+async function mt5CalendarUploadRoute(request, env) {
+  const device = await getAuthenticatedDevice(request, env);
+  const body = await readJsonBody(request);
+  if (!body || !Array.isArray(body.events)) return errorResponse("Calendar upload must contain an events array.", 400);
+  const events = body.events.slice(0, 200).map(item => ({
+    eventId: String(item.eventId || "").slice(0, 80),
+    eventTime: number(item.eventTime),
+    name: String(item.name || "").slice(0, 240),
+    currency: String(item.currency || "").slice(0, 8).toUpperCase(),
+    country: String(item.country || "").slice(0, 80),
+    impact: String(item.impact || "NONE").toUpperCase(),
+    actual: number(item.actual), forecast: number(item.forecast), previous: number(item.previous),
+    unit: String(item.unit || "").slice(0, 32),
+    source: "MetaTrader 5 native economic calendar"
+  })).filter(item => item.eventId && item.eventTime !== null && item.name &&
+    item.eventTime >= unixNow() - 86400 && item.eventTime <= unixNow() + 14 * 86400 &&
+    ["LOW", "MEDIUM", "HIGH"].includes(item.impact));
+  if (!events.length) return errorResponse("No valid upcoming or recent MT5 calendar events were supplied.", 422);
+  const db = requireDatabase(env);
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS mt5_calendar_snapshots (
+      user_uid TEXT NOT NULL, device_id TEXT NOT NULL, events_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL, PRIMARY KEY (user_uid, device_id)
+    )
+  `).run();
+  await db.prepare(`
+    INSERT INTO mt5_calendar_snapshots (user_uid, device_id, events_json, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_uid, device_id) DO UPDATE SET
+      events_json = excluded.events_json, updated_at = excluded.updated_at
+  `).bind(device.user_uid, device.id, JSON.stringify(events), isoNow()).run();
+  return json({ success: true, accepted: events.length, source: "MetaTrader 5 native economic calendar", updatedAt: isoNow(), readOnly: true, executionPolicy: "DEMO_ONLY" });
+}
+
+async function fredBroadDollarIndex() {
+  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS", {
+    headers: { "Accept": "text/csv" }, signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error("FRED broad-dollar series HTTP " + response.status);
+  const csv = await response.text();
+  const rows = csv.trim().split(/\r?\n/).slice(1)
+    .map(line => line.split(",")).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== ".");
+  if (!rows.length) throw new Error("FRED returned no usable broad-dollar observations.");
+  const latest = rows[rows.length - 1], previous = rows.length > 1 ? rows[rows.length - 2] : null;
+  return {
+    status: "connected", source: "Federal Reserve Bank of St. Louis FRED · DTWEXBGS",
+    label: "Nominal Broad U.S. Dollar Index", symbol: "DTWEXBGS", asOf: latest[0],
+    value: number(latest[1]), previousValue: previous ? number(previous[1]) : null,
+    previousDate: previous ? previous[0] : null, frequency: "Daily",
+    note: "This is the Federal Reserve broad trade-weighted dollar index, not the ICE DXY index. It is a daily macro reference, not a live quote."
+  };
+}
+
 async function intelligenceFeedsRoute(request, env) {
-  await requireUser(request);
-  const [newsResult, yieldsResult] = await Promise.allSettled([
-    finnhubForexNews(env),
-    treasuryYieldFeed()
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+  const device = await getLatestDevice(db, user.uid);
+  const [newsResult, yieldsResult, dollarResult] = await Promise.allSettled([
+    finnhubForexNews(env), treasuryYieldFeed(), fredBroadDollarIndex()
   ]);
-  const news = newsResult.status === "fulfilled"
-    ? newsResult.value
-    : { status: "error", source: "Finnhub", items: [], message: String(newsResult.reason?.message || newsResult.reason) };
-  const treasury = yieldsResult.status === "fulfilled"
-    ? yieldsResult.value
-    : { status: "error", source: "U.S. Treasury", message: String(yieldsResult.reason?.message || yieldsResult.reason) };
+  const news = newsResult.status === "fulfilled" ? newsResult.value :
+    { status: "error", source: "Finnhub", items: [], message: String(newsResult.reason?.message || newsResult.reason) };
+  const treasury = yieldsResult.status === "fulfilled" ? yieldsResult.value :
+    { status: "error", source: "U.S. Treasury", message: String(yieldsResult.reason?.message || yieldsResult.reason) };
+  const broadDollar = dollarResult.status === "fulfilled" ? dollarResult.value :
+    { status: "error", source: "FRED", message: String(dollarResult.reason?.message || dollarResult.reason) };
+  const calendar = device ? await readMt5CalendarSnapshot(db, user.uid, device) :
+    { status: "no_paired_device", source: "MetaTrader 5 native economic calendar", events: [], message: "Pair the MT5 Expert Advisor before calendar events can be uploaded." };
   return json({
-    success: true,
-    readOnly: true,
-    executionPolicy: "DEMO_ONLY",
-    generatedAt: isoNow(),
-    feeds: { forexNews: news, treasuryYields: treasury },
-    calendar: {
-      status: "pending_mt5_calendar_bridge",
-      primaryStructuredSource: "MetaTrader 5 native economic calendar",
-      source: "Forex Factory public reference",
-      message: "Forex Factory remains an external reference. The preferred structured feed is the MT5 native economic calendar, which requires an EA update to export timestamped event records to the Worker. No event rows or countdowns are fabricated.",
-      url: "https://www.forexfactory.com/calendar",
-      documentationUrl: "https://www.mql5.com/en/docs/calendar"
-    },
+    success: true, readOnly: true, executionPolicy: "DEMO_ONLY", generatedAt: isoNow(),
+    feeds: { forexNews: news, treasuryYields: treasury }, calendar,
     marketData: {
-      status: "mt5_only",
-      message: "Use paired Exness MT5 telemetry and candle endpoints for authoritative XAUUSDm quotes and technical calculations."
+      status: "partial", authoritativeGoldQuote: "Paired Exness MT5 XAUUSDm",
+      broadDollarIndex: broadDollar,
+      comexGoldFutures: {
+        status: "not_configured", source: null,
+        message: "A licensed COMEX futures data entitlement is not configured. No third-party or synthetic price is substituted for broker XAUUSDm."
+      }
     }
   });
 }
@@ -4690,6 +4771,10 @@ async function handleRequest(request, env) {
     
     if (method === "GET" && path === "/api/intelligence/feeds") {
       return intelligenceFeedsRoute(request, env);
+    }
+
+    if (method === "POST" && path === "/api/mt5/calendar") {
+      return mt5CalendarUploadRoute(request, env);
     }
 
     if (method === "GET" && path === "/api/intelligence/scan") {
