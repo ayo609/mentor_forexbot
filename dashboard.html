@@ -975,6 +975,13 @@ td{font-family:"DM Mono";font-size:10px}
       <p class="help" id="broadDollarNote">FRED DTWEXBGS is a daily broad trade-weighted USD index, not the ICE DXY index.</p>
     </div>
   </div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><h3>Additional Global Indicators</h3><span class="chip" id="macroIndicatorsStatus">CHECKING</span></div>
+    <div class="data-row"><span>S&amp;P 500</span><strong id="macroSP500">—</strong></div>
+    <div class="data-row"><span>VIX volatility index</span><strong id="macroVIX">—</strong></div>
+    <div class="data-row"><span>WTI crude oil · USD/barrel</span><strong id="macroWTI">—</strong></div>
+    <p class="help" id="macroIndicatorsNote">Daily Federal Reserve FRED observations. These are macro context, not live trading quotes.</p>
+  </div>
   <div class="grid two-col" style="margin-top:14px">
     <div class="card"><div class="card-head"><h3>COMEX Gold Futures</h3><span class="chip" id="comexStatus">NOT CONFIGURED</span></div>
       <div class="data-row"><span>Provider</span><strong id="comexProvider">No licensed feed configured</strong></div><div class="data-row"><span>Latest price</span><strong id="comexPrice">—</strong></div>
@@ -3892,6 +3899,16 @@ async function loadIntelligenceFeeds() {
     setText("broadDollarDate",dollar.asOf||"—");
     setText("broadDollarPrevious",dollar.previousValue==null?"—":Number(dollar.previousValue).toFixed(4)+" ("+(dollar.previousDate||"")+")");
     setText("broadDollarNote",dollar.note||dollar.message||"FRED data unavailable.");
+    const macro=market.macroSeries||{};
+    const displayMacro=(item)=>item&&item.status==="connected"&&item.value!=null
+      ?Number(item.value).toLocaleString("en-US",{maximumFractionDigits:4})+" · "+(item.asOf||"")
+      :"Unavailable";
+    setText("macroSP500",displayMacro(macro.sp500));
+    setText("macroVIX",displayMacro(macro.vix));
+    setText("macroWTI",displayMacro(macro.wtiCrude));
+    const macroOkay=[macro.sp500,macro.vix,macro.wtiCrude].filter(x=>x?.status==="connected").length;
+    setText("macroIndicatorsStatus",macroOkay+"/3 CONNECTED");
+    setText("macroIndicatorsNote","Daily FRED observations. S&P 500, VIX and WTI are macro context, not live XAUUSDm prices.");
     const comex=market.comexGoldFutures||{};
     setText("comexStatus",String(comex.status||"UNAVAILABLE").toUpperCase().replaceAll("_"," "));
     setText("comexProvider",comex.source||"No licensed feed configured");
