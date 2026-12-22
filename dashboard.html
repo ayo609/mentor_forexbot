@@ -1166,6 +1166,9 @@ let currentProfile = null;
 let apiBase = store.get("mentor_api_base",DEFAULT_API_BASE);
 
 let currentTF = "15m";
+let liveQuoteTimer = null;
+let liveQuoteBusy = false;
+let liveQuoteLastTimestamp = 0;
 let chart = null;
 let candleSeries = null;
 let ema20Series = null;
@@ -1403,6 +1406,7 @@ onAuthStateChanged(auth,async user=>{
     await loadMT5Devices();
 
     scheduleRefresh();
+    startLiveBrokerQuotePolling();
 
   }catch(error){
     console.error(error);
@@ -1416,6 +1420,8 @@ onAuthStateChanged(auth,async user=>{
 $("logoutBtn").addEventListener("click",async()=>{
   if(refreshTimer)clearInterval(refreshTimer);
   if(automationTimer)clearInterval(automationTimer);
+  if(liveQuoteTimer)clearInterval(liveQuoteTimer);
+  liveQuoteTimer=null;
 
   await signOut(auth);
   location.replace("login.html");
@@ -1603,8 +1609,10 @@ async function loadCandles(tf=currentTF){
   latestCandlePayload=data;
 
   candleSeries.setData(candles);
-  ema20Series.setData(emaSeries(candles,20));
-  ema50Series.setData(emaSeries(candles,50));
+  ema20Series._mfbData=emaSeries(candles,20);
+  ema50Series._mfbData=emaSeries(candles,50);
+  ema20Series.setData(ema20Series._mfbData);
+  ema50Series.setData(ema50Series._mfbData);
 
   chart.timeScale().fitContent();
 
@@ -1631,6 +1639,92 @@ async function loadCandles(tf=currentTF){
 
   return candles;
 }
+
+
+function updateLiveEma(series, period, candleTime, close) {
+  if (!series || latestCandles.length < period || !series._mfbData) return;
+  const k = 2 / (period + 1);
+  let previous = null;
+  for (let i = series._mfbData.length - 1; i >= 0; i--) {
+    if (series._mfbData[i].time < candleTime) {
+      previous = series._mfbData[i].value;
+      break;
+    }
+  }
+  if (previous === null) return;
+  const value = close * k + previous * (1 - k);
+  const last = series._mfbData[series._mfbData.length - 1];
+  if (last && last.time === candleTime) last.value = value;
+  else series._mfbData.push({ time: candleTime, value });
+  series.update({ time: candleTime, value });
+}
+
+function applyLiveBrokerQuote(quote) {
+  const bid = Number(quote?.bid), ask = Number(quote?.ask);
+  const quoteTimeMs = Number(quote?.quoteTimeMs);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 ||
+      ask <= bid || !Number.isFinite(quoteTimeMs) ||
+      quoteTimeMs <= liveQuoteLastTimestamp || !latestCandles.length || !candleSeries) return;
+
+  const seconds = Math.floor(quoteTimeMs / 1000);
+  const interval = (Number(TF_MIN[currentTF]) || 15) * 60;
+  const bucket = Math.floor(seconds / interval) * interval;
+  const last = latestCandles[latestCandles.length - 1];
+  if (bucket < last.time) return;
+
+  let candle, newCandle = false;
+  if (bucket === last.time) {
+    last.high = Math.max(last.high, bid);
+    last.low = Math.min(last.low, bid);
+    last.close = bid;
+    candle = last;
+  } else {
+    candle = { time: bucket, open: bid, high: bid, low: bid, close: bid };
+    latestCandles.push(candle);
+    newCandle = true;
+  }
+
+  candleSeries.update(candle);
+  updateLiveEma(ema20Series, 20, bucket, bid);
+  updateLiveEma(ema50Series, 50, bucket, bid);
+  if (newCandle && chart?.timeScale) chart.timeScale().scrollToRealTime();
+
+  liveQuoteLastTimestamp = quoteTimeMs;
+  setText("chartSubtitle", `${currentTF.toUpperCase()} · LIVE EXNESS MT5 · XAUUSDm`);
+  setText("chartSource",
+    `LIVE BROKER TICK · Bid ${fmt(bid,3)} · Ask ${fmt(ask,3)} · Spread ${Number(quote.spreadPoints||0).toFixed(1)} points · ${new Date(quoteTimeMs).toLocaleTimeString()}`);
+}
+
+async function pollLiveBrokerQuote() {
+  if (liveQuoteBusy || document.visibilityState !== "visible" || !currentUser) return;
+  liveQuoteBusy = true;
+  try {
+    const quote = await authenticatedRequest("/api/market/live-quote");
+    if (quote?.success && quote.available && !quote.stale) applyLiveBrokerQuote(quote);
+    else if (quote?.success && quote.stale) {
+      setText("chartSubtitle", `${currentTF.toUpperCase()} · MT5 LIVE FEED STALE`);
+    }
+  } catch (error) {
+    if (!liveQuoteLastTimestamp) {
+      setText("chartSubtitle", `${currentTF.toUpperCase()} · WAITING FOR MT5 LIVE TICKS`);
+    }
+  } finally {
+    liveQuoteBusy = false;
+  }
+}
+
+function startLiveBrokerQuotePolling() {
+  if (liveQuoteTimer) clearInterval(liveQuoteTimer);
+  liveQuoteTimer = null;
+  pollLiveBrokerQuote();
+  liveQuoteTimer = setInterval(() => {
+    if (document.visibilityState === "visible") pollLiveBrokerQuote();
+  }, 1000);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") pollLiveBrokerQuote();
+});
 
 /* CHART LEVELS */
 function drawLevels(analysis){
