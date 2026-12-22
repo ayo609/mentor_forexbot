@@ -4570,7 +4570,7 @@ async function fredDailySeries(seriesId, label) {
   });
   if (!response.ok) throw new Error("FRED " + seriesId + " HTTP " + response.status);
   const csv = await response.text();
-  const rows = csv.trim().split(/\\r?\\n/).slice(1)
+  const rows = csv.trim().split(/\r?\n/).slice(1)
     .map(line => line.split(",")).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== ".");
   if (!rows.length) throw new Error("FRED returned no observations for " + seriesId + ".");
   const latest = rows[rows.length - 1], previous = rows.length > 1 ? rows[rows.length - 2] : null;
