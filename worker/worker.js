@@ -4439,7 +4439,7 @@ async function spotRoute() {
    These routes never create trade commands or alter execution.
 ------------------------------------------------------------ */
 function xmlValue(block, tag) {
-  const match = block.match(new RegExp("<(?:[A-Za-z0-9_.-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_.-]+:)?" + tag + ">", "i"));
+  const match = block.match(new RegExp("<(?:[A-Za-z0-9_.-]+:)?" + tag + "(?:\\s[^>]*)?>([\s\S]*?)<\\/(?:[A-Za-z0-9_.-]+:)?" + tag + ">", "i"));
   return match ? match[1].replace(/<[^>]+>/g, "").trim() : null;
 }
 
@@ -4475,13 +4475,13 @@ async function treasuryYieldFeed() {
 
 function cleanNewsText(value, maxLength = 1800) {
   return String(value || "")
-    .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
-    .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/\\s+/g, " ").trim().slice(0, maxLength);
+    .replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
 async function finnhubForexNews(env) {
@@ -4578,7 +4578,7 @@ async function mt5CalendarUploadRoute(request, env) {
 }
 
 async function fredDailySeries(seriesId, label) {
-  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(seriesId) + "&cosd=2025-01-01, {
+  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(seriesId) + "&cosd=2025-01-01", {
     headers: { "Accept": "text/csv,text/plain;q=0.9,*/*;q=0.8", "User-Agent": "MentorForexBot/1.0" }, signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error("FRED " + seriesId + " HTTP " + response.status);
