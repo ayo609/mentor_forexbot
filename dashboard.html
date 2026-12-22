@@ -947,17 +947,6 @@ td{font-family:"DM Mono";font-size:10px}
     <div class="data-row"><span>Last checked</span><strong id="newsLastChecked">—</strong></div>
     <div id="forexNewsList" class="help">Sign in and refresh to load available Forex headlines.</div>
   </div>
-  <div class="card" style="margin-top:14px"><div class="card-head"><h3>Connect the Forex News API</h3><span class="chip">ONE-TIME SETUP</span></div>
-    <ol class="help" style="padding-left:20px;line-height:1.9">
-      <li>Open <a href="https://finnhub.io/register" target="_blank" rel="noopener noreferrer">Finnhub registration</a> and create a free account.</li>
-      <li>Open your Finnhub dashboard and copy your API key.</li>
-      <li>In Cloudflare, open Workers &amp; Pages → your MentorForexBot Worker → Settings → Variables and Secrets.</li>
-      <li>Add a secret named <strong>FINNHUB_API_KEY</strong>, paste the key as its value, and save.</li>
-      <li>Refresh Forex News. Keep the key in Cloudflare only; never put it in dashboard HTML or GitHub.</li>
-    </ol>
-    <p class="help">The free key is subject to Finnhub's plan limits. Its economic-calendar endpoint is Premium and is not used here.</p>
-    <p class="help">Official docs: <a href="https://finnhub.io/docs/api" target="_blank" rel="noopener noreferrer">Finnhub API documentation ↗</a></p>
-  </div>
 </section>
 <!-- GLOBAL MARKET DATA -->
 <section class="page" id="page-globaldata">
@@ -988,7 +977,7 @@ td{font-family:"DM Mono";font-size:10px}
       <p class="help" id="comexNote">A licensed futures entitlement is required. No synthetic or unverified COMEX price is displayed.</p>
     </div>
     <div class="card"><div class="card-head"><h3>Forex News Provider</h3><span class="chip" id="globalNewsStatus">CHECKING</span></div>
-      <p class="help">Finnhub news is shown when FINNHUB_API_KEY is configured as a Cloudflare Worker secret. See the Forex News page for setup instructions.</p>
+      <p class="help">Finnhub Forex News is connected through your secured Worker integration. Headlines are informational context, not trade instructions.</p>
     </div>
   </div>
   <button class="btn gold" id="refreshGlobalDataBtn" type="button" style="margin-top:14px">Refresh External Data</button>
@@ -3901,7 +3890,7 @@ async function loadIntelligenceFeeds() {
     }
     renderCalendarEvents(calendar);
     const dollar=market.broadDollarIndex||{};
-    setText("broadDollarStatus",String(dollar.status||"UNAVAILABLE").toUpperCase());
+    setText("broadDollarStatus",dollar.status==="connected"&&dollar.value!=null?"CONNECTED":("UNAVAILABLE"+(dollar.message?" · "+dollar.message:"")));
     setText("broadDollarValue",dollar.value==null?"—":Number(dollar.value).toFixed(4));
     setText("broadDollarDate",dollar.asOf||"—");
     setText("broadDollarPrevious",dollar.previousValue==null?"—":Number(dollar.previousValue).toFixed(4)+" ("+(dollar.previousDate||"")+")");
@@ -3909,18 +3898,18 @@ async function loadIntelligenceFeeds() {
     const macro=market.macroSeries||{};
     const displayMacro=(item)=>item&&item.status==="connected"&&item.value!=null
       ?Number(item.value).toLocaleString("en-US",{maximumFractionDigits:4})+" · "+(item.asOf||"")
-      :"Unavailable";
+      :"Unavailable"+(item?.message?" · "+item.message:"");
     setText("macroSP500",displayMacro(macro.sp500));
     setText("macroVIX",displayMacro(macro.vix));
     setText("macroWTI",displayMacro(macro.wtiCrude));
-    const macroOkay=[macro.sp500,macro.vix,macro.wtiCrude].filter(x=>x?.status==="connected").length;
-    setText("macroIndicatorsStatus",macroOkay+"/3 CONNECTED");
-    setText("macroIndicatorsNote","Daily FRED observations. S&P 500, VIX and WTI are macro context, not live XAUUSDm prices.");
+    const macroOkay=[macro.sp500,macro.vix,macro.wtiCrude].filter(x=>x?.status==="connected"&&x.value!=null).length;
+    setText("macroIndicatorsStatus",macroOkay+"/3 AVAILABLE");
+    setText("macroIndicatorsNote","Daily Federal Reserve observations. Any feed error is shown beside the indicator. These are macro context, not live XAUUSDm prices.");
     const comex=market.comexGoldFutures||{};
     setText("comexStatus",String(comex.status||"UNAVAILABLE").toUpperCase().replaceAll("_"," "));
     setText("comexProvider",comex.source||"No licensed feed configured");
     setText("comexPrice",comex.price==null?"—":comex.price);
-    setText("comexNote",comex.message||"COMEX data provider is not configured.");
+    setText("comexNote",comex.message||"COMEX futures prices require a separately licensed market-data feed. Exness MT5 XAUUSDm remains the authoritative gold quote.");
   } catch(error) {
     if(newsBox) newsBox.textContent = "Feed request failed: "+error.message;
     setText("newsProviderStatus","ERROR");
