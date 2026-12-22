@@ -2557,7 +2557,10 @@ async function runLiveScanner(){
       :"No fresh MT5 quote";
     $("liveScanSpread").textContent=result.quote?.spreadPoints!==null?String(result.quote.spreadPoints)+" points":"Not supplied";
     $("liveScanEntryTiming").textContent=result.entryTiming||"Unavailable";
-    $("liveScanDetails").textContent=(result.note||"Read-only scan.")+" Status: "+(result.status||"UNKNOWN")+". H1/H4/D1 context "+(result.contextReady?"complete":"incomplete")+".";
+    $("liveScanDetails").textContent="Scalp assessment: "+(result.scalpDecision||"WAIT")+
+      " · Timeframe confluence: "+(Number.isFinite(Number(result.confluenceScore))?result.confluenceScore+"/100":"Unavailable")+
+      " (not a win probability). "+(result.note||"Read-only scan.")+
+      " Status: "+(result.status||"UNKNOWN")+". H1/H4/D1 context "+(result.contextReady?"complete":"incomplete")+".";
     $("liveScanUpdated").textContent="Updated "+new Date(result.generatedAt||Date.now()).toLocaleTimeString();
     status.className="live-scan-status online";status.textContent="SCAN COMPLETE · "+(result.status||"READ ONLY");
     return result;
@@ -3813,7 +3816,10 @@ function renderCalendarEvents(calendar) {
   setText("calendarLastUpdated",formatFeedTime(calendar?.updatedAt));
   setText("calendarEventCount",String(calendar?.count??currentCalendarEvents.length));
   setText("calendarConnectionDetail",calendar?.message||"Calendar status unavailable.");
-  const state=String(calendar?.status||"unavailable").toUpperCase().replaceAll("_"," ");
+  const state=calendar?.status==="not_connected"||calendar?.status==="no_paired_device"
+    ?"WAITING FOR MT5 EA"
+    :calendar?.status==="stale"?"MT5 CALENDAR STALE"
+    :String(calendar?.status||"unavailable").toUpperCase().replaceAll("_"," ");
   setText("calendarFeedStatus",state);
   if(calendar?.status==="connected"||calendar?.status==="connected_no_upcoming_events") {
     $("calendarFeedStatus").style.color="#20c77a";
