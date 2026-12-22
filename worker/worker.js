@@ -4564,6 +4564,21 @@ async function mt5CalendarUploadRoute(request, env) {
   return json({ success: true, accepted: events.length, source: "MetaTrader 5 native economic calendar", updatedAt: isoNow(), readOnly: true, executionPolicy: "DEMO_ONLY" });
 }
 
+async function fredDailySeries(seriesId, label) {
+  const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(seriesId), {
+    headers: { "Accept": "text/csv" }, signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error("FRED " + seriesId + " HTTP " + response.status);
+  const csv = await response.text();
+  const rows = csv.trim().split(/\\r?\\n/).slice(1)
+    .map(line => line.split(",")).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== ".");
+  if (!rows.length) throw new Error("FRED returned no observations for " + seriesId + ".");
+  const latest = rows[rows.length - 1], previous = rows.length > 1 ? rows[rows.length - 2] : null;
+  return { status: "connected", label, seriesId, asOf: latest[0], value: number(latest[1]),
+    previousValue: previous ? number(previous[1]) : null, previousDate: previous ? previous[0] : null,
+    frequency: "Daily", source: "Federal Reserve Bank of St. Louis FRED" };
+}
+
 async function fredBroadDollarIndex() {
   const response = await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS", {
     headers: { "Accept": "text/csv" }, signal: AbortSignal.timeout(12000)
@@ -4587,8 +4602,11 @@ async function intelligenceFeedsRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
   const device = await getLatestDevice(db, user.uid);
-  const [newsResult, yieldsResult, dollarResult] = await Promise.allSettled([
-    finnhubForexNews(env), treasuryYieldFeed(), fredBroadDollarIndex()
+  const [newsResult, yieldsResult, dollarResult, sp500Result, vixResult, oilResult] = await Promise.allSettled([
+    finnhubForexNews(env), treasuryYieldFeed(), fredBroadDollarIndex(),
+    fredDailySeries("SP500", "S&P 500 Index"),
+    fredDailySeries("VIXCLS", "CBOE Volatility Index (VIX)"),
+    fredDailySeries("DCOILWTICO", "WTI Crude Oil Spot Price")
   ]);
   const news = newsResult.status === "fulfilled" ? newsResult.value :
     { status: "error", source: "Finnhub", items: [], message: String(newsResult.reason?.message || newsResult.reason) };
@@ -4596,6 +4614,11 @@ async function intelligenceFeedsRoute(request, env) {
     { status: "error", source: "U.S. Treasury", message: String(yieldsResult.reason?.message || yieldsResult.reason) };
   const broadDollar = dollarResult.status === "fulfilled" ? dollarResult.value :
     { status: "error", source: "FRED", message: String(dollarResult.reason?.message || dollarResult.reason) };
+  const macroSeries = {
+    sp500: sp500Result.status === "fulfilled" ? sp500Result.value : { status: "error", message: String(sp500Result.reason?.message || sp500Result.reason) },
+    vix: vixResult.status === "fulfilled" ? vixResult.value : { status: "error", message: String(vixResult.reason?.message || vixResult.reason) },
+    wtiCrude: oilResult.status === "fulfilled" ? oilResult.value : { status: "error", message: String(oilResult.reason?.message || oilResult.reason) }
+  };
   const calendar = device ? await readMt5CalendarSnapshot(db, user.uid, device) :
     { status: "no_paired_device", source: "MetaTrader 5 native economic calendar", events: [], message: "Pair the MT5 Expert Advisor before calendar events can be uploaded." };
   return json({
@@ -4604,6 +4627,7 @@ async function intelligenceFeedsRoute(request, env) {
     marketData: {
       status: "partial", authoritativeGoldQuote: "Paired Exness MT5 XAUUSDm",
       broadDollarIndex: broadDollar,
+      macroSeries,
       comexGoldFutures: {
         status: "not_configured", source: null,
         message: "A licensed COMEX futures data entitlement is not configured. No third-party or synthetic price is substituted for broker XAUUSDm."
