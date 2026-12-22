@@ -3,6 +3,13 @@ name = "mentor-forexbot"
 main = "worker.js"
 compatibility_date = "2026-12-02"
 workers_dev = true
+# Preserve Worker variables configured in the Cloudflare dashboard during Wrangler deployments.
+keep_vars = true
+
+# Optional encrypted secret used by the Forex news feed:
+# FINNHUB_API_KEY (set with: npx wrangler secret put FINNHUB_API_KEY)
+# Do not place secret values in this file or commit them to GitHub.
+
 
 [[d1_databases]]
 binding = "BOT_DB"
