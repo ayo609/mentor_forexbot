@@ -389,9 +389,33 @@ td{font-family:"DM Mono";font-size:10px}
       </div>
 
       <div class="reason" id="signalReason">Run an analysis to receive a market assessment.</div>
+      <div class="card" id="scalpScanPanel" style="margin-top:14px">
+        <div class="card-head"><h3>Mentor Neural Scalping Scan</h3><span class="chip" id="scalpScanStatus">STANDBY</span></div>
+        <p class="help">Live Exness XAUUSDm analysis · M30 direction · M15 setup · M5 structure · M1 entry timing.</p>
+        <div class="live-tf-grid" id="scalpTimeframeGrid">
+          <div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
+          <div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
+          <div class="live-tf-tile wait"><strong>M5</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
+          <div class="live-tf-tile wait"><strong>M1</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
+        </div>
+        <div class="grid three-col" style="margin-top:12px">
+          <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="scalpEntry">—</strong></div>
+          <div class="signal-cell"><span>STOP LOSS</span><strong id="scalpSL">—</strong></div>
+          <div class="signal-cell"><span>RISK DISTANCE</span><strong id="scalpRiskDistance">—</strong></div>
+          <div class="signal-cell"><span>TAKE PROFIT 1 · 1R</span><strong id="scalpTP1">—</strong></div>
+          <div class="signal-cell"><span>TAKE PROFIT 2 · 1.5R</span><strong id="scalpTP2">—</strong></div>
+          <div class="signal-cell"><span>TAKE PROFIT 3 · 2R</span><strong id="scalpTP3">—</strong></div>
+        </div>
+        <div class="data-row"><span>Spread</span><strong id="scalpSpread">—</strong></div>
+        <div class="data-row"><span>Confluence score</span><strong id="scalpConfidence">—</strong></div>
+        <div class="data-row"><span>Entry reference type</span><strong id="scalpEntryType">—</strong></div>
+        <p class="help" id="scalpScanSummary">Press Run Gold Analysis to scan the four scalping timeframes.</p>
+        <div id="scalpScanBlockers" class="scanner-notes">No scan has been run.</div>
+        <button class="btn" id="copyScalpSetupBtn" type="button" disabled>Copy Entry, SL and TP1–TP3</button>
+      </div>
 
       <div class="btn-row">
-        <button class="btn gold" id="runAnalysisBtn">Run Gold Analysis</button>
+        <button class="btn gold" id="runAnalysisBtn">◎ Analyse XAUUSDm Scalping</button>
         <button class="btn" id="copyPlanBtn" disabled>Copy analysis</button>
       </div>
     </div>
@@ -479,12 +503,12 @@ td{font-family:"DM Mono";font-size:10px}
 <section class="page" id="page-technical">
 
   <div class="notice">
-    Technical analysis uses actual Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor. M1, M5, M15 and M30 are broker timeframes; H1, H4 and D1 are also accepted. A timeframe appears only after the EA has uploaded valid candles. External XAUS spot is a separate reference, never the broker quote.
+    Technical analysis uses actual Exness MT5 XAUUSDm candles uploaded by your paired Expert Advisor. M1, M5, M15 and M30 are the required broker scalping timeframes. A timeframe appears only after the EA has uploaded valid candles. External XAUS spot is a separate reference, never the broker quote.
   </div>
 
   <div class="card" style="margin-top:14px">
     <div class="card-head"><h3>Live XAUUSDm Chart Scanner</h3><span class="chip" id="technicalScanStatus">STANDBY</span></div>
-    <p class="help">Scan actual MT5 chart data across M1, M5, M15, M30, H1, H4 and D1. No screenshot is required for this live scan.</p>
+    <p class="help">Scan actual MT5 chart data across M30, M15, M5 and M1. No screenshot is required.</p>
     <button class="btn gold" id="runTechnicalLiveScanBtn" type="button">◎ SCAN LIVE CHART</button>
     <p class="help" id="technicalScanSummary" style="margin-top:10px">Waiting for a live scan.</p>
     <div class="live-tf-grid" id="technicalLiveTimeframeGrid">
@@ -655,7 +679,7 @@ td{font-family:"DM Mono";font-size:10px}
 
 <!-- XAUUSD SCANNER -->
 <section class="page" id="page-scanner">
-  <div class="notice">Live scanner reads all seven Exness MT5 timeframes. M5/M15/M30 are the core scalp-validation group; M1 is entry timing; H1/H4/D1 provide broader context. Missing or stale candles are shown as unavailable, never guessed.</div>
+  <div class="notice">Scalping scanner reads only M30, M15, M5 and M1 Exness MT5 candles. No higher timeframe is required. Missing or stale candles are shown as unavailable, never guessed.</div>
   <div class="live-scan-shell">
     <div class="live-scan-head">
       <div><h3>Mentor Neural Scan Engine · XAUUSDm</h3><p>Broker-sourced market data · read-only intelligence · no order execution</p></div>
@@ -679,11 +703,11 @@ td{font-family:"DM Mono";font-size:10px}
     <div class="live-tf-grid" id="liveTimeframeGrid">
       <div class="live-tf-tile wait"><strong>M1</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M5</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>H1</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>H4</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>D1</strong><b>WAITING</b><small>Awaiting broker candles</small></div>
     </div>
-    <div class="live-scan-summary" id="liveScanDetails">The engine will validate candle availability, indicator calculation and freshness for each timeframe. The M5/M15/M30 core group must align before a directional scalp bias can be reported.</div>
+    <div class="live-scan-summary" id="liveScanDetails">The engine will validate candle availability, indicator calculation and freshness for each timeframe. M30/M15/M5 establish the scalp direction; M1 confirms entry timing.</div>
   </div>
   <div class="notice">Optional chart screenshot analysis is separate from the live MT5 scanner below. Screenshots provide visual context only and do not replace live broker candles.</div>
   <div class="notice">
-    Optional screenshot review. Upload M15 and/or H4 independently, then run image analysis separately from the live seven-timeframe scan. The scanner validates image readability, symbol/timeframe evidence, market condition, direction, price-level ordering and risk/reward. It does not use screenshots as live quotes and does not execute trades.
+    Optional screenshot review is separate from the live four-timeframe scalping analysis. The scanner validates image readability, symbol/timeframe evidence, market condition, direction, price-level ordering and risk/reward. It does not use screenshots as live quotes and does not execute trades.
   </div>
   <div class="grid two-col scanner-upload-grid">
     <div class="card scanner-upload-card">
@@ -2507,35 +2531,50 @@ function updateAnalysisUI(analysis,data={}){
 }
 
 /* RUN TECHNICAL ANALYSIS */
+function renderScalpScanResult(result){
+  const labels={"1m":"M1","5m":"M5","15m":"M15","30m":"M30"};
+  const grid=$("scalpTimeframeGrid");if(grid){grid.replaceChildren();["30m","15m","5m","1m"].forEach(tf=>{
+    const item=result.timeframes?.[tf]||{};
+    const fresh=item.valid===true&&item.fresh===true;
+    const tile=document.createElement("div");tile.className="live-tf-tile "+(fresh?"pass":item.available?"wait":"fail");
+    const name=document.createElement("strong");name.textContent=labels[tf];
+    const trend=document.createElement("b");trend.textContent=fresh?item.trend:(item.available?"STALE / INVALID":"MISSING");
+    const details=document.createElement("small");details.textContent=fresh?"RSI "+(item.rsi14??"—")+" · ATR "+(item.atr14??"—"):item.reason||"Awaiting MT5 candles";
+    tile.append(name,trend,details);grid.appendChild(tile);
+  });}
+  const set=(id,value)=>{const el=$(id);if(el)el.textContent=value??"—";};
+  const signal=result.scalpDecision||"WAIT";
+  set("scalpScanStatus",result.status||"SCAN COMPLETE");
+  set("scalpEntry",result.entryReference!==null&&result.entryReference!==undefined?Number(result.entryReference).toFixed(3):"NOT QUALIFIED");
+  set("scalpSL",result.stopLoss!==null&&result.stopLoss!==undefined?Number(result.stopLoss).toFixed(3):"—");
+  set("scalpRiskDistance",result.riskDistance!==null&&result.riskDistance!==undefined?Number(result.riskDistance).toFixed(3):"—");
+  set("scalpTP1",result.takeProfit1!==null&&result.takeProfit1!==undefined?Number(result.takeProfit1).toFixed(3):"—");
+  set("scalpTP2",result.takeProfit2!==null&&result.takeProfit2!==undefined?Number(result.takeProfit2).toFixed(3):"—");
+  set("scalpTP3",result.takeProfit3!==null&&result.takeProfit3!==undefined?Number(result.takeProfit3).toFixed(3):"—");
+  set("scalpSpread",result.quote?.spreadPoints!==null&&result.quote?.spreadPoints!==undefined?result.quote.spreadPoints+" points":"Unavailable");
+  set("scalpConfidence",Number.isFinite(Number(result.confidenceScore))?result.confidenceScore+"/100 · evidence score":"—");
+  set("scalpEntryType",result.entryType||"No qualified entry");
+  set("scalpScanSummary",signal+" · "+(result.summary||"No qualified scalp setup."));
+  set("scalpScanBlockers",[...(result.reasons||[]).map(x:"✓ "+x),...(result.blockers||[]).map(x:"• "+x)].join("\n")||"No additional diagnostics.");
+  const copy=$("copyScalpSetupBtn");if(copy)copy.disabled=!(signal!=="WAIT"&&result.entryReference!==null&&result.stopLoss!==null);
+  set("signalDirection",signal);
+  set("signalEntry",result.entryReference!==null&&result.entryReference!==undefined?Number(result.entryReference).toFixed(3):"—");
+  set("signalSL",result.stopLoss!==null&&result.stopLoss!==undefined?Number(result.stopLoss).toFixed(3):"—");
+  set("signalTP1",result.takeProfit1!==null&&result.takeProfit1!==undefined?Number(result.takeProfit1).toFixed(3):"—");
+  set("signalTP2",result.takeProfit2!==null&&result.takeProfit2!==undefined?Number(result.takeProfit2).toFixed(3):"—");
+  set("signalReason",result.summary||"No qualified scalp setup.");
+  set("riskReward",result.riskReward!==null&&result.riskReward!==undefined?"2.00 : 1":"—");
+  set("techSignal",signal);
+  set("technicalExplanation",result.summary||"No qualified scalp setup.");
+  set("techTrend",result.marketBias||"MIXED");
+  const scanStatus=$("scalpScanStatus");if(scanStatus)scanStatus.className="chip "+(signal==="BUY"?"green":signal==="SELL"?"red":"");
+  latestAnalysis={signal,entry:result.entryReference,stopLoss:result.stopLoss,takeProfit1:result.takeProfit1,takeProfit2:result.takeProfit2,takeProfit3:result.takeProfit3,riskReward:result.riskReward};
+  lastAnalysisAt=new Date(result.generatedAt||Date.now());
+}
 async function runAnalysis(){
-  const timeframe=$("analysisTF").value||currentTF;
-  const range=$("candleRange").value||"2d";
-
-  /*
-    Worker v1.72 contract:
-    POST /api/analyze
-    Firebase Bearer token required.
-    The Worker builds analysis from the paired device's uploaded MT5 candles.
-  */
-  const data=await authenticatedRequest("/api/analyze",{
-    method:"POST",
-    headers:{
-      "Content-Type":"application/json"
-    },
-    body:JSON.stringify({
-      interval:timeframe,
-      range
-    })
-  });
-
-  const analysis=extractAnalysis(data);
-
-  if(!["BUY","SELL","WAIT"].includes(analysis.signal)){
-    throw new Error("Analysis engine returned an invalid signal.");
-  }
-
-  updateAnalysisUI(analysis,data);
-
+  const data=await authenticatedRequest("/api/intelligence/scan");
+  if(data.success!==true)throw new Error(data.error||"Scalping scan failed.");
+  renderScalpScanResult(data);
   return data;
 }
 
@@ -2609,10 +2648,26 @@ $("copyPlanBtn").addEventListener("click",async()=>{
   }
 });
 
+$("copyScalpSetupBtn")?.addEventListener("click",async()=>{
+  if(!latestAnalysis||!["BUY","SELL"].includes(latestAnalysis.signal))return;
+  const text=[
+    "XAUUSDm "+latestAnalysis.signal+" · SCALPING",
+    "Entry reference: "+(latestAnalysis.entry??"—"),
+    "Stop loss: "+(latestAnalysis.stopLoss??"—"),
+    "TP1: "+(latestAnalysis.takeProfit1??"—"),
+    "TP2: "+(latestAnalysis.takeProfit2??"—"),
+    "TP3: "+(latestAnalysis.takeProfit3??"—"),
+    "Risk/reward reference: "+(latestAnalysis.riskReward??"—"),
+    "Read-only analysis · DEMO_ONLY · No execution authorization"
+  ].join("\\n");
+  try{await navigator.clipboard.writeText(text);message("Scalping levels copied.","success-notice");}
+  catch{message("Copy failed. Clipboard access was blocked.","error-notice");}
+});
+
 /* LIVE SEVEN-TIMEFRAME MT5 SCANNER */
 let liveScannerTimer=null;
 let liveScannerBusy=false;
-const liveFrameLabels={"1m":"M1","5m":"M5","15m":"M15","30m":"M30","1h":"H1","4h":"H4","1d":"D1"};
+const liveFrameLabels={"1m":"M1","5m":"M5","15m":"M15","30m":"M30"};
 function renderLiveTimeframes(data,hostId="liveTimeframeGrid"){
   const host=$(hostId);if(!host)return;host.replaceChildren();
   Object.keys(liveFrameLabels).forEach(tf=>{
