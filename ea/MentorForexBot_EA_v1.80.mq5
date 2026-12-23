@@ -1,5 +1,5 @@
-#property version   "1.79"
-#property description "MentorForexBot v1.79 - seven-timeframe data, MT5 calendar and live XAUUSDm tick relay; Exness DEMO only"
+#property version   "1.80"
+#property description "MentorForexBot v1.80 - M1/M5/M15/M30 scalping feeds, MT5 calendar and live XAUUSDm tick relay; Exness DEMO only"
 #include <Trade/Trade.mqh>
 
 CTrade Trade;
