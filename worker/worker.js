@@ -4703,122 +4703,120 @@ async function liveMultiTimeframeScanRoute(request, env) {
   const db = requireDatabase(env);
   const device = await getLatestDevice(db, user.uid);
   if (!device) {
-    return json({
-      success: true,
-      readOnly: true,
-      executionPolicy: "DEMO_ONLY",
-      status: "NO_PAIRED_DEVICE",
-      message: "Pair the MT5 Expert Advisor to scan broker candles.",
-      timeframes: {}
-    });
+    return json({ success:true, readOnly:true, executionPolicy:"DEMO_ONLY",
+      status:"NO_PAIRED_DEVICE", message:"Pair the MT5 Expert Advisor to scan broker candles.", timeframes:{} });
   }
 
   const connection = getBrokerConnectionStatus(device);
-  const frames = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+  // Scalping workflow intentionally uses only M1/M5/M15/M30.
+  const frames = ["1m", "5m", "15m", "30m"];
   const timeframes = {};
-
   for (const timeframe of frames) {
     const candles = await getLatestBrokerCandles(db, device, timeframe, 300);
-    const indicators = calculateTimeframeIndicators(candles, timeframe, { allowStale: true });
+    const indicators = calculateTimeframeIndicators(candles, timeframe, { allowStale:true });
     const interval = intervalSeconds(timeframe);
     const latestTime = candles.length ? number(candles[candles.length - 1].time) : null;
     const ageSeconds = latestTime === null ? null : Math.max(0, unixNow() - latestTime);
     const fresh = ageSeconds !== null && ageSeconds <= interval * 3;
     timeframes[timeframe] = {
-      timeframe,
-      available: candles.length > 0,
-      valid: indicators.valid === true,
-      fresh,
-      ageSeconds,
-      candleCount: candles.length,
-      latestCandleTime: latestTime,
-      trend: indicators.valid ? indicators.trend : "UNAVAILABLE",
-      price: indicators.valid ? round(indicators.price, 3) : null,
-      ema20: indicators.valid ? round(indicators.ema20, 3) : null,
-      ema50: indicators.valid ? round(indicators.ema50, 3) : null,
-      rsi14: indicators.valid ? round(indicators.rsi14, 2) : null,
-      atr14: indicators.valid ? round(indicators.atr14, 3) : null,
-      support: indicators.valid ? round(indicators.support, 3) : null,
-      resistance: indicators.valid ? round(indicators.resistance, 3) : null,
-      reason: !candles.length ? "No MT5 candles uploaded." :
-        !indicators.valid ? indicators.reason :
-        !fresh ? "Latest candle is stale." : "Validated broker candles."
+      timeframe, available:candles.length>0, valid:indicators.valid===true, fresh,
+      ageSeconds, candleCount:candles.length, latestCandleTime:latestTime,
+      trend:indicators.valid?indicators.trend:"UNAVAILABLE",
+      price:indicators.valid?round(indicators.price,3):null,
+      ema20:indicators.valid?round(indicators.ema20,3):null,
+      ema50:indicators.valid?round(indicators.ema50,3):null,
+      rsi14:indicators.valid?round(indicators.rsi14,2):null,
+      atr14:indicators.valid?round(indicators.atr14,3):null,
+      support:indicators.valid?round(indicators.support,3):null,
+      resistance:indicators.valid?round(indicators.resistance,3):null,
+      structure:indicators.valid?indicators.structure:null,
+      reason:!candles.length?"No MT5 candles uploaded.":!indicators.valid?indicators.reason:!fresh?"Latest candle is stale.":"Validated broker candles."
     };
   }
 
-  const coreFrames = ["5m", "15m", "30m"];
-  const contextFrames = ["1h", "4h", "1d"];
-  const coreReady = coreFrames.every(tf => timeframes[tf].valid && timeframes[tf].fresh);
-  const coreTrends = coreReady ? coreFrames.map(tf => timeframes[tf].trend) : [];
-  const coreAligned = coreReady &&
-    coreTrends.every(trend => trend === "BULLISH") ||
-    coreReady && coreTrends.every(trend => trend === "BEARISH");
-  const direction = coreAligned
-    ? (coreTrends[0] === "BULLISH" ? "BULLISH" : "BEARISH")
-    : "MIXED";
-  const contextReady = contextFrames.every(tf => timeframes[tf].valid && timeframes[tf].fresh);
-  const contextTrends = contextFrames.filter(tf => timeframes[tf].valid && timeframes[tf].fresh)
-    .map(tf => timeframes[tf].trend);
-  const contextConflict = coreAligned && contextTrends.some(trend =>
-    trend !== "SIDEWAYS" && trend !== direction
-  );
-  const m1 = timeframes["1m"];
-  const quote = {
-    connected: connection.connected,
-    quoteFresh: connection.quoteFresh,
-    bid: connection.bid,
-    ask: connection.ask,
-    spreadPoints: number(parseStatusJson(device).spreadPoints),
-    quoteAgeSeconds: connection.quoteAgeSeconds,
-    symbol: connection.symbol || SYMBOL
+  const coreFrames=["5m","15m","30m"];
+  const coreReady=coreFrames.every(tf=>timeframes[tf].valid&&timeframes[tf].fresh);
+  const m1=timeframes["1m"], m5=timeframes["5m"], m15=timeframes["15m"], m30=timeframes["30m"];
+  const coreTrends=coreReady?coreFrames.map(tf=>timeframes[tf].trend):[];
+  const bullish=coreReady&&coreTrends.every(t=>t==="BULLISH");
+  const bearish=coreReady&&coreTrends.every(t=>t==="BEARISH");
+  const coreAligned=bullish||bearish;
+  const direction=bullish?"BUY":bearish?"SELL":"WAIT";
+  const quote={
+    connected:connection.connected, quoteFresh:connection.quoteFresh,
+    bid:connection.bid, ask:connection.ask,
+    spreadPoints:number(parseStatusJson(device).spreadPoints),
+    quoteAgeSeconds:connection.quoteAgeSeconds, symbol:connection.symbol||SYMBOL
   };
-  const qualifiedBias = coreAligned && !contextConflict;
-  const m1Confirms = m1.valid && m1.fresh && m1.trend === direction;
-  const scalpDecision = qualifiedBias && contextReady && m1Confirms
-    ? (direction === "BULLISH" ? "BUY" : "SELL")
-    : "WAIT";
-  // This is a transparent timeframe-confluence score, not a statistically calibrated win probability.
-  const coreScore = coreReady && coreAligned ? 45 : 0;
-  const contextScore = contextReady ? (contextConflict ? 0 : 35) : 0;
-  const entryScore = m1Confirms ? 20 : 0;
-  const confluenceScore = Math.min(100, coreScore + contextScore + entryScore);
-  const status = !coreReady ? "INCOMPLETE_CORE_DATA" :
-    contextConflict ? "HIGHER_TIMEFRAME_CONFLICT" :
-    !contextReady ? "PARTIAL_CONTEXT" :
-    !qualifiedBias ? "MIXED" :
-    !m1Confirms ? "WAIT_FOR_M1_CONFIRMATION" : "ALIGNED_SCALP_SETUP";
+  const quoteReady=quote.connected===true&&quote.quoteFresh===true&&
+    number(quote.bid)!==null&&number(quote.ask)!==null&&
+    number(quote.ask)>=number(quote.bid)&&
+    (quote.spreadPoints===null||quote.spreadPoints<=MAX_SPREAD_POINTS);
+  const m1Confirms=Boolean(m1.valid&&m1.fresh&&m1.trend===(direction==="BUY"?"BULLISH":"BEARISH"));
+  const momentumReady=coreAligned&&
+    (direction==="BUY" ? m5.rsi14>=45&&m5.rsi14<=72&&m15.rsi14>=48&&m15.rsi14<=70
+                       : m5.rsi14>=28&&m5.rsi14<=55&&m15.rsi14>=30&&m15.rsi14<=52);
+  const structureReady=coreAligned&&m5.structure&&
+    (direction==="BUY" ? (m5.structure.direction==="BULLISH"||m5.structure.bullishEngulfing)
+                       : (m5.structure.direction==="BEARISH"||m5.structure.bearishEngulfing));
+  const atr=m15.valid?number(m15.atr14):null;
+  const entry=quoteReady?(direction==="BUY"?number(quote.ask):number(quote.bid)):null;
+  const stopDistance=atr!==null&&atr>0?atr*1.2:null;
+  let stopLoss=null,tp1=null,tp2=null,tp3=null,riskReward=null;
+  if(coreAligned&&entry!==null&&stopDistance!==null&&stopDistance>0){
+    stopLoss=direction==="BUY"?entry-stopDistance:entry+stopDistance;
+    tp1=direction==="BUY"?entry+stopDistance:entry-stopDistance;
+    tp2=direction==="BUY"?entry+stopDistance*1.5:entry-stopDistance*1.5;
+    tp3=direction==="BUY"?entry+stopDistance*2:entry-stopDistance*2;
+    riskReward=2;
+  }
+  const lateEntry=coreAligned&&m5.valid&&m5.atr14>0&&
+    Math.abs(m5.price-m5.ema20)>m5.atr14*1.5;
+  const blockers=[];
+  if(!coreReady)blockers.push("M5, M15 and M30 must all contain valid, fresh broker candles.");
+  if(!coreAligned)blockers.push("M5/M15/M30 are not aligned in one direction.");
+  if(!m1.valid||!m1.fresh)blockers.push("M1 entry-timing candles are missing, invalid or stale.");
+  else if(!m1Confirms)blockers.push("M1 has not confirmed the M5/M15/M30 direction.");
+  if(!quoteReady)blockers.push("A fresh Exness quote is required and spread must be within the configured limit.");
+  if(coreAligned&&!momentumReady)blockers.push("RSI momentum is outside the scalp-entry filter.");
+  if(coreAligned&&!structureReady)blockers.push("M5 candle structure has not confirmed the setup.");
+  if(lateEntry)blockers.push("Price is extended from M5 EMA20; avoid chasing a late entry.");
+  const qualified=coreAligned&&m1Confirms&&quoteReady&&momentumReady&&structureReady&&!lateEntry;
+  const scalpDecision=qualified?direction:"WAIT";
+  const confidenceScore=Math.min(100,
+    (coreAligned?40:0)+(m1Confirms?25:0)+(momentumReady?20:0)+(structureReady?15:0));
+  const reasons=[];
+  if(coreAligned)reasons.push("M5/M15/M30 trend alignment: "+direction);
+  if(m1Confirms)reasons.push("M1 confirms entry timing");
+  if(momentumReady)reasons.push("RSI momentum is within the directional filter");
+  if(structureReady)reasons.push("M5 candle structure supports the setup");
+  if(quoteReady)reasons.push("Fresh Exness bid/ask and acceptable spread");
+  const status=qualified?"SCALP_SETUP_QUALIFIED":
+    !coreReady?"INCOMPLETE_SCALP_DATA":
+    !coreAligned?"MIXED_SCALP_DIRECTION":
+    !quoteReady?"QUOTE_OR_SPREAD_BLOCK":
+    lateEntry?"ENTRY_TOO_EXTENDED":"WAIT_FOR_CONFIRMATION";
 
   return json({
-    success: true,
-    readOnly: true,
-    executionPolicy: "DEMO_ONLY",
-    generatedAt: isoNow(),
-    symbol: SYMBOL,
-    status,
-    marketBias: qualifiedBias ? direction : "MIXED",
-    scalpDecision,
-    confluenceScore,
-    confidenceMeaning: "Timeframe confluence only; not a win probability and not trade permission.",
-    coreReady,
-    coreAligned,
-    contextReady,
-    contextConflict,
-    entryTiming: m1.valid && m1.fresh ? m1.trend : "UNAVAILABLE",
-    m1Confirms,
-    quote,
-    timeframes,
-    summary: !coreReady
-      ? "Core M5/M15/M30 broker candles must all be valid and fresh before a directional scalp assessment."
-      : contextConflict
-        ? "Higher-timeframe direction conflicts with the M5/M15/M30 setup. Stand aside and reassess."
-        : !contextReady
-          ? "Core data is available, but H1/H4/D1 context is incomplete."
-          : !qualifiedBias
-            ? "Core timeframes are not aligned. Market bias remains mixed."
-            : !m1Confirms
-              ? "The higher-timeframe bias is aligned, but M1 has not confirmed the entry direction. Wait."
-              : "M1 entry timing, M5/M15/M30 core direction and H1/H4/D1 context agree. This is a scalp setup assessment, not trade permission.",
-    note: "M1 confirms entry timing; M5/M15/M30 establish the core setup; H1/H4/D1 provide context. The confluence score is not a probability of profit. No orders or trade commands are created."
+    success:true, readOnly:true, executionPolicy:"DEMO_ONLY", generatedAt:isoNow(),
+    symbol:SYMBOL, strategy:"XAUUSDm_SCALPING_M1_M5_M15_M30", status,
+    marketBias:coreAligned?(direction==="BUY"?"BULLISH":"BEARISH"):"MIXED",
+    scalpDecision, confidenceScore,
+    confidenceMeaning:"Transparent evidence score, not a win probability and not trade permission.",
+    coreReady, coreAligned, m1Confirms, momentumReady, structureReady, quoteReady, lateEntry,
+    entryReference:qualified?round(entry,3):null,
+    entryType:qualified?"Market reference using current ask for BUY / bid for SELL":null,
+    stopLoss:qualified?round(stopLoss,3):null,
+    takeProfit1:qualified?round(tp1,3):null,
+    takeProfit2:qualified?round(tp2,3):null,
+    takeProfit3:qualified?round(tp3,3):null,
+    riskReward:qualified?riskReward:null,
+    riskDistance:qualified?round(stopDistance,3):null,
+    quote, timeframes, reasons, blockers,
+    summary:qualified
+      ?"Four-timeframe scalp conditions align. Review the displayed entry, stop and targets against the live chart before making any decision."
+      :blockers.join(" "),
+    note:"M30 establishes immediate direction; M15 confirms the setup; M5 checks momentum and structure; M1 times the entry. Levels are ATR-based references, not guaranteed fills. No trade command is created."
   });
 }
 
