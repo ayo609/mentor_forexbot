@@ -3992,8 +3992,8 @@ async function chartImageAnalysisRoute(request, env) {
   if (!body) return errorResponse("A valid JSON request is required.");
 
   const timeframe = String(body.timeframe || "").toLowerCase().trim();
-  if (!["15m", "4h"].includes(timeframe)) {
-    return errorResponse("Only separate 15m and 4h chart uploads are supported.");
+  if (!["1m", "5m", "15m", "30m"].includes(timeframe)) {
+    return errorResponse("Only M1, M5, M15 and M30 scalping chart uploads are supported.");
   }
 
   const symbol = String(body.symbol || "").toUpperCase().trim();
@@ -4028,8 +4028,9 @@ Rules:
 - Detect trend/market structure, swing highs/lows, support/resistance, momentum and volatility only when visible.
 - Classify marketCondition as TRENDING, RANGING, HIGH_VOLATILITY, CHOPPY, or UNCLEAR.
 - If conditions are choppy, ranging without a clean edge, unusually volatile, or unclear, return WAIT and explain why.
-- A 15m upload is for a possible scalp setup. Provide an entry zone, one stop loss, and three ordered targets only if the chart supports defensible price levels.
-- A 4h upload is higher-timeframe directional context, not a scalp trigger. It may return BUY, SELL or WAIT as directional bias, but must explicitly say that M15 confirmation is still required before considering a scalp.
+- M30 is immediate short-term direction context; M15 is setup confirmation; M5 is entry structure and momentum; M1 is precise entry timing.
+- Treat every upload as one part of the same short-term scalping assessment. Do not introduce swing-trading or higher-timeframe context.
+- Only the M15 upload may propose an entry zone, stop loss and three ordered targets, and only when the visible chart supports defensible price levels. Other timeframes should report directional/structural evidence without inventing trade levels.
 - Do not promise accuracy, certainty, profit or a win rate. Confidence is a qualitative evidence score, NOT a probability of profit.
 - Never claim this screenshot gives current live price. Include screenshot-based analysis limitation.
 - No trade execution, order placement or automation permission.
@@ -4059,7 +4060,7 @@ Return JSON only, with exactly these keys:
  "cautions":["risk or uncertainty"],
  "summary":"concise conclusion"
 }
-For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. For WAIT, all trade levels must be null.
+For M30, M5 and M1, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. For WAIT, all trade levels must be null.
 `;
 
   let lastError = null;
@@ -4156,7 +4157,7 @@ For 4h, leave entryLow, entryHigh, stopLoss, tp1, tp2, tp3 and riskReward null. 
 
   const result = {
     success: true,
-    analysisType: timeframe === "15m" ? "SCALP_SETUP" : "HIGHER_TIMEFRAME_BIAS",
+    analysisType: timeframe === "15m" ? "SCALP_SETUP_CONFIRMATION" : "SCALP_TIMEFRAME_EVIDENCE",
     symbol: "XAUUSD",
     timeframe,
     signal,
