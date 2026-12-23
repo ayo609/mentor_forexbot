@@ -4751,7 +4751,7 @@ async function liveMultiTimeframeScanRoute(request, env) {
   const quoteReady=quote.connected===true&&quote.quoteFresh===true&&
     number(quote.bid)!==null&&number(quote.ask)!==null&&
     number(quote.ask)>=number(quote.bid)&&
-    (quote.spreadPoints===null||quote.spreadPoints<=MAX_SPREAD_POINTS);
+    (quote.spreadPoints!==null&&quote.spreadPoints<=MAX_SPREAD_POINTS);
   const m1Confirms=Boolean(m1.valid&&m1.fresh&&m1.trend===(direction==="BUY"?"BULLISH":"BEARISH"));
   const momentumReady=coreAligned&&
     (direction==="BUY" ? m5.rsi14>=45&&m5.rsi14<=72&&m15.rsi14>=48&&m15.rsi14<=70
