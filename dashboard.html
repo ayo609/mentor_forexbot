@@ -2555,7 +2555,7 @@ function renderScalpScanResult(result){
   set("scalpConfidence",Number.isFinite(Number(result.confidenceScore))?result.confidenceScore+"/100 · evidence score":"—");
   set("scalpEntryType",result.entryType||"No qualified entry");
   set("scalpScanSummary",signal+" · "+(result.summary||"No qualified scalp setup."));
-  set("scalpScanBlockers",[...(result.reasons||[]).map(x:"✓ "+x),...(result.blockers||[]).map(x:"• "+x)].join("\n")||"No additional diagnostics.");
+  set("scalpScanBlockers",[...(result.reasons||[]).map(x=>"✓ "+x),...(result.blockers||[]).map(x=>"• "+x)].join("\n")||"No additional diagnostics.");
   const copy=$("copyScalpSetupBtn");if(copy)copy.disabled=!(signal!=="WAIT"&&result.entryReference!==null&&result.stopLoss!==null);
   set("signalDirection",signal);
   set("signalEntry",result.entryReference!==null&&result.entryReference!==undefined?Number(result.entryReference).toFixed(3):"—");
