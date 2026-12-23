@@ -2559,6 +2559,9 @@ function renderScalpScanResult(result){
   set("scalpScanBlockers",[...(result.reasons||[]).map(x=>"✓ "+x),...(result.blockers||[]).map(x=>"• "+x)].join("\n")||"No additional diagnostics.");
   const copy=$("copyScalpSetupBtn");if(copy)copy.disabled=!(signal!=="WAIT"&&result.entryReference!==null&&result.stopLoss!==null);
   set("signalDirection",signal);
+  set("signalConfidence",Number.isFinite(Number(result.confidenceScore))?result.confidenceScore+"/100 evidence confluence · not win probability":"No qualified assessment");
+  set("signalTime",result.generatedAt?new Date(result.generatedAt).toLocaleString():"Scan time unavailable");
+  const mainCopy=$("copyPlanBtn");if(mainCopy)mainCopy.disabled=!(signal!=="WAIT"&&result.entryReference!==null&&result.stopLoss!==null);
   set("signalEntry",result.entryReference!==null&&result.entryReference!==undefined?Number(result.entryReference).toFixed(3):"—");
   set("signalSL",result.stopLoss!==null&&result.stopLoss!==undefined?Number(result.stopLoss).toFixed(3):"—");
   set("signalTP1",result.takeProfit1!==null&&result.takeProfit1!==undefined?Number(result.takeProfit1).toFixed(3):"—");
