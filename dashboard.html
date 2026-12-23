@@ -693,7 +693,7 @@ td{font-family:"DM Mono";font-size:10px}
         <div class="metric-value" id="liveScanBias">AWAITING SCAN</div>
         <p class="help" id="liveScanSummary">Press Analyse to inspect M30, M15, M5 and M1.</p>
         <div class="live-scan-controls">
-          <button class="btn gold" id="runLiveScanBtn" type="button">INITIATE 7-TF SCAN</button>
+          <button class="btn gold" id="runLiveScanBtn" type="button">INITIATE 4-TF SCAN</button>
           <span class="help" id="liveScanUpdated">No scan received yet</span>
         </div>
         <div class="data-row"><span>MT5 bid / ask</span><strong id="liveScanQuote">—</strong></div>
@@ -719,8 +719,8 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="scanner-file-state" id="chartFileState15m">No M15 chart selected.</div>
     </div>
     <div class="card scanner-upload-card">
-      <div class="card-head"><h3>XAUUSD · H4 Direction Chart</h3><span class="chip">TREND CONTEXT</span></div>
-      <p class="help">Upload H4 separately to identify the broader trend and important structure zones.</p>
+      <div class="card-head"><h3>Optional H4 Context Screenshot</h3><span class="chip">TREND CONTEXT</span></div>
+      <p class="help">Optional legacy screenshot review only. H4 is NOT required or used by the live M1/M5/M15/M30 scalping scanner.</p>
       <input id="chartImage4h" type="file" accept="image/jpeg,image/png,image/webp">
       <img id="chartPreview4h" alt="H4 chart preview" class="scanner-preview">
       <div class="scanner-file-state" id="chartFileState4h">No H4 chart selected.</div>
@@ -748,7 +748,7 @@ td{font-family:"DM Mono";font-size:10px}
     </div>
   </div>
   <div class="card" style="margin-top:15px">
-    <div class="card-head"><h3>Multi-timeframe confluence</h3><span class="chip">M15 + H4</span></div>
+    <div class="card-head"><h3>Multi-timeframe confluence</h3><span class="chip">Optional screenshot context</span></div>
     <div id="chartConfluenceOutput" class="scanner-confluence">Upload one or both charts. When both are analyzed, the scanner checks whether scalp direction agrees with H4 context.</div>
   </div>
   <p class="scanner-disclaimer">Screenshot-based technical assessment only. The displayed confidence is an evidence score, not a statistical probability or guarantee of profit. Confirm all levels against current Exness MT5 prices, spread and market conditions. No trade command is created.</p>
@@ -2701,7 +2701,7 @@ async function runLiveScanner(){
   btn.disabled=true;btn.textContent="SCANNING…";engine.classList.add("active");
   status.className="live-scan-status";status.textContent="CONNECTING TO MT5 DATA";
   $("liveScanBias").textContent="SCANNING…";
-  $("liveScanSummary").textContent="Requesting authenticated broker candles across seven timeframes.";
+  $("liveScanSummary").textContent="Requesting authenticated M30, M15, M5 and M1 broker candles.";
   try{
     const result=await authenticatedRequest("/api/intelligence/scan");
     if(result.success!==true)throw new Error(result.error||"Live scanner request failed.");
@@ -2732,7 +2732,7 @@ async function runLiveScanner(){
     setText("technicalScanStatus","SCAN ERROR");setText("technicalScanSummary",error.message);
     return null;
   }finally{
-    engine.classList.remove("active");btn.disabled=false;btn.textContent="REFRESH 7-TF SCAN";liveScannerBusy=false;
+    engine.classList.remove("active");btn.disabled=false;btn.textContent="REFRESH 4-TF SCAN";liveScannerBusy=false;
   }
 }
 function startLiveScannerMonitoring(){
@@ -2847,7 +2847,7 @@ async function runChartScanner(){
   const liveResult=await runLiveScanner();
   const has15=!!$("chartImage15m").files?.[0],has4=!!$("chartImage4h").files?.[0];
   if(!has15&&!has4){
-    if(liveResult){$("scannerOverallStatus").style.display="block";$("scannerOverallStatus").className="scanner-overall "+(liveResult.marketBias==="MIXED"?"bad":"good");$("scannerOverallStatus").textContent="LIVE MT5 CHART SCAN COMPLETE · "+(liveResult.marketBias||"MIXED")+" · "+(liveResult.summary||"Review the seven timeframe readings above.");scannerSetProgress("LIVE SCAN COMPLETE",100,"Live broker candles scanned across seven timeframes. Screenshot analysis is optional.",chartScannerChecks);}
+    if(liveResult){$("scannerOverallStatus").style.display="block";$("scannerOverallStatus").className="scanner-overall "+(liveResult.marketBias==="MIXED"?"bad":"good");$("scannerOverallStatus").textContent="LIVE MT5 CHART SCAN COMPLETE · "+(liveResult.marketBias||"MIXED")+" · "+(liveResult.summary||"Review the seven timeframe readings above.");scannerSetProgress("LIVE SCAN COMPLETE",100,"Live broker candles scanned across M30, M15, M5 and M1. Screenshot review is separate and optional.",chartScannerChecks);}
     else message("Live scan could not complete. Check the MT5 pairing and Worker connection.","error-notice");
     return;
   }
