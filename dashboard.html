@@ -392,6 +392,7 @@ td{font-family:"DM Mono";font-size:10px}
       <div class="card" id="scalpScanPanel" style="margin-top:14px">
         <div class="card-head"><h3>Mentor Neural Scalping Scan</h3><span class="chip" id="scalpScanStatus">STANDBY</span></div>
         <p class="help">Live Exness XAUUSDm analysis · M30 direction · M15 setup · M5 structure · M1 entry timing.</p>
+        <div class="live-engine" id="scalpScanEngine"><span class="live-engine-ring"></span><div class="live-engine-core">⚙</div></div>
         <div class="live-tf-grid" id="scalpTimeframeGrid">
           <div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
           <div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting MT5 candles</small></div>
@@ -2572,10 +2573,17 @@ function renderScalpScanResult(result){
   lastAnalysisAt=new Date(result.generatedAt||Date.now());
 }
 async function runAnalysis(){
-  const data=await authenticatedRequest("/api/intelligence/scan");
-  if(data.success!==true)throw new Error(data.error||"Scalping scan failed.");
-  renderScalpScanResult(data);
-  return data;
+  const engine=$("scalpScanEngine"),status=$("scalpScanStatus");
+  if(engine)engine.classList.add("active");
+  if(status)status.textContent="NEURAL SCAN ACTIVE";
+  try{
+    const data=await authenticatedRequest("/api/intelligence/scan");
+    if(data.success!==true)throw new Error(data.error||"Scalping scan failed.");
+    renderScalpScanResult(data);
+    return data;
+  }finally{
+    if(engine)engine.classList.remove("active");
+  }
 }
 
 $("runAnalysisBtn").addEventListener("click",async()=>{
@@ -2712,7 +2720,7 @@ async function runLiveScanner(){
       " (not a win probability). "+(result.note||"Read-only scan.")+
       " Status: "+(result.status||"UNKNOWN")+". H1/H4/D1 context "+(result.contextReady?"complete":"incomplete")+".";
     $("liveScanUpdated").textContent="Updated "+new Date(result.generatedAt||Date.now()).toLocaleTimeString();
-    status.className="live-scan-status online";status.textContent="SCAN COMPLETE · "+(result.status||"READ ONLY");
+    status.className="live-scan-status online";status.textContent="4-TF SCAN COMPLETE · "+(result.status||"READ ONLY");
     return result;
   }catch(error){
     status.className="live-scan-status error";status.textContent="SCAN ERROR";
