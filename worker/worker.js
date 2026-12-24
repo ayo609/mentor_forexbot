@@ -2554,7 +2554,7 @@ async function mt5LiveQuoteRoute(request, env) {
   if (!body) return errorResponse("Invalid live quote payload.");
   const bid = number(body.bid), ask = number(body.ask);
   const quoteTimeMs = number(body.quoteTimeMs), spreadPoints = number(body.spreadPoints);
-  if (String(body.symbol || "").toUpperCase() !== SYMBOL || bid === null ||
+  if (String(body.symbol || "").trim().toUpperCase() !== SYMBOL.toUpperCase() || bid === null ||
       ask === null || bid <= 0 || ask <= bid || quoteTimeMs === null || quoteTimeMs <= 0) {
     return errorResponse("Invalid XAUUSDm live quote.");
   }
