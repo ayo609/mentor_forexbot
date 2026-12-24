@@ -2175,7 +2175,7 @@ int OnInit()
          EnableAutomatedExecution?"ENABLED":"DISABLED");
    Print("[INIT] DEMO-only protection active.");
    Print("[INIT] Broker session schedule telemetry enabled.");
-   Print("[INIT] Live XAUUSDm tick relay enabled; execution remains disabled.");
+   Print("[INIT] Live XAUUSDm tick relay enabled.");
 
    return INIT_SUCCEEDED;
 }
