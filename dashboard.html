@@ -416,7 +416,7 @@ td{font-family:"DM Mono";font-size:10px}
       </div>
 
       <div class="btn-row">
-        <button class="btn gold" id="runAnalysisBtn">◎ Analyse XAUUSDm Scalping</button>
+        <button class="btn gold" id="runAnalysisBtn">◎ RUN GOLD ANALYSIS</button>
         <button class="btn" id="copyPlanBtn" disabled>Copy analysis</button>
       </div>
     </div>
@@ -490,13 +490,18 @@ td{font-family:"DM Mono";font-size:10px}
     </p>
   </div>
 
-  <div class="section-title">Market Indicators</div>
+  <div class="section-title">Market Indicators · M15 Reference</div>
 
   <div class="grid three-col">
-    <div class="card"><div class="metric-label">EMA 20</div><div class="metric-value" id="ema20">—</div></div>
-    <div class="card"><div class="metric-label">EMA 50</div><div class="metric-value" id="ema50">—</div></div>
+    <div class="card"><div class="metric-label">EMA 20 · M15</div><div class="metric-value" id="ema20">—</div></div>
+    <div class="card"><div class="metric-label">EMA 50 · M15</div><div class="metric-value" id="ema50">—</div></div>
+    <div class="card"><div class="metric-label">RSI 14 · M15</div><div class="metric-value" id="overviewRsi14">—</div></div>
+    <div class="card"><div class="metric-label">ATR 14 · M15</div><div class="metric-value" id="overviewAtr14">—</div></div>
+    <div class="card"><div class="metric-label">SUPPORT · M15</div><div class="metric-value" id="overviewSupport">—</div></div>
+    <div class="card"><div class="metric-label">RESISTANCE · M15</div><div class="metric-value" id="overviewResistance">—</div></div>
     <div class="card"><div class="metric-label">RISK / REWARD</div><div class="metric-value" id="riskReward">—</div></div>
   </div>
+  <p class="help">These values refresh from validated Exness MT5 M15 candles when Gold Analysis runs. They are market measurements, not trade instructions.</p>
 
 </section>
 
@@ -2508,7 +2513,14 @@ function renderScalpScanResult(result){
   set("signalTP1",result.takeProfit1!==null&&result.takeProfit1!==undefined?Number(result.takeProfit1).toFixed(3):"—");
   set("signalTP2",result.takeProfit2!==null&&result.takeProfit2!==undefined?Number(result.takeProfit2).toFixed(3):"—");
   set("signalReason",result.summary||"No qualified scalp setup.");
-  set("riskReward",result.riskReward!==null&&result.riskReward!==undefined?"2.00 : 1":"—");
+  const m15=result.timeframes?.["15m"]||{};
+  set("ema20",m15.ema20!==null&&m15.ema20!==undefined?Number(m15.ema20).toFixed(3):"—");
+  set("ema50",m15.ema50!==null&&m15.ema50!==undefined?Number(m15.ema50).toFixed(3):"—");
+  set("overviewRsi14",m15.rsi14!==null&&m15.rsi14!==undefined?Number(m15.rsi14).toFixed(2):"—");
+  set("overviewAtr14",m15.atr14!==null&&m15.atr14!==undefined?Number(m15.atr14).toFixed(3):"—");
+  set("overviewSupport",m15.support!==null&&m15.support!==undefined?Number(m15.support).toFixed(3):"—");
+  set("overviewResistance",m15.resistance!==null&&m15.resistance!==undefined?Number(m15.resistance).toFixed(3):"—");
+  set("riskReward",result.riskReward!==null&&result.riskReward!==undefined?Number(result.riskReward).toFixed(2)+" : 1":"—");
   set("techSignal",signal);
   set("technicalExplanation",result.summary||"No qualified scalp setup.");
   set("techTrend",result.marketBias||"MIXED");
@@ -2518,37 +2530,39 @@ function renderScalpScanResult(result){
 }
 async function runAnalysis(){
   const engine=$("scalpScanEngine"),status=$("scalpScanStatus");
+  const button=$("runAnalysisBtn");
   if(engine)engine.classList.add("active");
-  if(status)status.textContent="NEURAL SCAN ACTIVE";
+  if(status)status.textContent="FULL GOLD ANALYSIS RUNNING";
+  if(button){button.textContent="ANALYSING GOLD…";button.disabled=true;}
   try{
-    const data=await authenticatedRequest("/api/intelligence/scan");
-    if(data.success!==true)throw new Error(data.error||"Scalping scan failed.");
-    renderScalpScanResult(data);
-    return data;
+    // Restore the full multi-timeframe market assessment and run the dedicated
+    // four-timeframe scalping validation as a separate, complementary pass.
+    const [fullAnalysis,scalpScan]=await Promise.all([
+      authenticatedRequest("/api/analyze"),
+      authenticatedRequest("/api/intelligence/scan")
+    ]);
+    if(fullAnalysis?.success!==true)throw new Error(fullAnalysis?.error||"Full Gold market analysis failed.");
+    if(scalpScan?.success!==true)throw new Error(scalpScan?.error||"Four-timeframe scalping scan failed.");
+    updateAnalysisUI(extractAnalysis(fullAnalysis),fullAnalysis);
+    renderScalpScanResult(scalpScan);
+    return {fullAnalysis,scalpScan};
   }finally{
     if(engine)engine.classList.remove("active");
+    if(button){button.textContent="◎ RUN GOLD ANALYSIS";button.disabled=false;}
   }
 }
 
 $("runAnalysisBtn").addEventListener("click",async()=>{
-  const button=$("runAnalysisBtn");
-
-  button.disabled=true;
-
   try{
-    await runAnalysis();
-
+    const result=await runAnalysis();
+    const decision=result.scalpScan.scalpDecision||"WAIT";
     message(
-      "Analysis completed. The Worker has handled the authenticated history request.",
+      "Gold analysis refreshed: full market assessment and M30/M15/M5/M1 scalp scan complete. Current scalp assessment: "+decision+".",
       "success-notice"
     );
-
     await loadHistory();
-
   }catch(error){
-    message(error.message,"error-notice");
-  }finally{
-    button.disabled=false;
+    message("Gold analysis could not be completed: "+error.message,"error-notice");
   }
 });
 
