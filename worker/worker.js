@@ -4699,6 +4699,229 @@ async function intelligenceFeedsRoute(request, env) {
 // Uses paired Exness MT5 candles only. Never creates trade commands.
 // ------------------------------------------------------------
 
+
+function nextBrokerSessionOpen(status, nowSeconds = unixNow()) {
+  const sessions = Array.isArray(status?.tradingSessions) ? status.tradingSessions : [];
+  const offset = number(status?.brokerUtcOffsetSeconds);
+  if (!sessions.length || offset === null) return null;
+  const brokerNow = new Date((nowSeconds + offset) * 1000);
+  const brokerMidnight = Date.UTC(
+    brokerNow.getUTCFullYear(), brokerNow.getUTCMonth(), brokerNow.getUTCDate()
+  ) / 1000;
+  let next = null;
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+    const day = (brokerNow.getUTCDay() + dayOffset) % 7;
+    for (const session of sessions.filter(item => item.day === day)) {
+      const from = number(session.fromSeconds);
+      if (from === null || from < 0 || from >= 86400) continue;
+      const candidate = brokerMidnight + dayOffset * 86400 + from - offset;
+      if (candidate > nowSeconds && (next === null || candidate < next)) next = candidate;
+    }
+  }
+  return next === null ? null : new Date(next * 1000).toISOString();
+}
+
+function getWeekendGap(candles) {
+  if (!Array.isArray(candles) || candles.length < 2) return null;
+  let found = null;
+  for (let i = 1; i < candles.length; i++) {
+    const gapSeconds = candles[i].time - candles[i - 1].time;
+    if (gapSeconds < 6 * 3600) continue;
+    const previousDay = new Date(candles[i - 1].time * 1000).getUTCDay();
+    const nextDay = new Date(candles[i].time * 1000).getUTCDay();
+    const weekend = previousDay === 5 && (nextDay === 0 || nextDay === 1);
+    if (weekend) {
+      found = {
+        index: i,
+        gapSeconds,
+        previousClose: candles[i - 1].close,
+        firstOpen: candles[i].open,
+        gapPrice: round(candles[i].open - candles[i - 1].close, 3),
+        previousCandleTime: new Date(candles[i - 1].time * 1000).toISOString(),
+        firstCandleTime: new Date(candles[i].time * 1000).toISOString()
+      };
+    }
+  }
+  return found;
+}
+
+async function weekendReopenIntelligenceRoute(request, env) {
+  const user = await requireUser(request);
+  const db = requireDatabase(env);
+  const device = await getLatestDevice(db, user.uid);
+  const generatedAt = isoNow();
+  if (!device) {
+    return json({
+      success: true, readOnly: true, executionPolicy: "DEMO_ONLY",
+      status: "NO_PAIRED_DEVICE", marketDirection: "UNKNOWN",
+      entryStatus: "BLOCKED", message: "Pair the MT5 EA to prepare the weekend reopening analysis."
+    });
+  }
+
+  const statusTelemetry = parseStatusJson(device);
+  const connection = getBrokerConnectionStatus(device);
+  const sessionOpen = brokerSessionIsOpenNow(statusTelemetry);
+  const nextOpenAt = sessionOpen === false
+    ? nextBrokerSessionOpen(statusTelemetry)
+    : null;
+
+  const frames = {};
+  for (const tf of ["1m", "5m", "15m", "30m"]) {
+    const candles = await getLatestBrokerCandles(db, device, tf, tf === "30m" ? 500 : 300);
+    const indicators = calculateTimeframeIndicators(candles, tf, { allowStale: true });
+    const latest = candles.at(-1) || null;
+    const interval = intervalSeconds(tf);
+    const ageSeconds = latest ? Math.max(0, unixNow() - latest.time) : null;
+    frames[tf] = {
+      candles, indicators,
+      fresh: ageSeconds !== null && interval !== null && ageSeconds <= interval * 3,
+      ageSeconds
+    };
+  }
+
+  const m1 = frames["1m"], m5 = frames["5m"], m15 = frames["15m"], m30 = frames["30m"];
+  const gap = getWeekendGap(m1.candles);
+  const gapIsRecent = Boolean(gap && m1.candles.length - gap.index <= 90);
+  const openingCandles = gapIsRecent ? m1.candles.slice(gap.index) : [];
+  const openingBars = openingCandles.length;
+  const openingRangeReady = openingBars >= 15;
+  const openingRange = openingRangeReady ? {
+    high: round(Math.max(...openingCandles.slice(0, 15).map(c => c.high)), 3),
+    low: round(Math.min(...openingCandles.slice(0, 15).map(c => c.low)), 3),
+    bars: 15,
+    completedAt: new Date(openingCandles[14].time * 1000).toISOString()
+  } : null;
+
+  const coreValid = [m30, m15, m5].every(x => x.indicators.valid && x.fresh);
+  const coreTrends = coreValid ? [m30, m15, m5].map(x => x.indicators.trend) : [];
+  const alignedBuy = coreValid && coreTrends.every(x => x === "BULLISH");
+  const alignedSell = coreValid && coreTrends.every(x => x === "BEARISH");
+  const direction = alignedBuy ? "BUY" : alignedSell ? "SELL" : "WAIT";
+  const m1Confirms = m1.indicators.valid && m1.fresh &&
+    m1.indicators.trend === (direction === "BUY" ? "BULLISH" : "BEARISH");
+
+  const latestM1 = m1.candles.at(-1) || null;
+  const priorM1 = m1.candles.at(-2) || null;
+  const quoteBid = number(device.quote_bid), quoteAsk = number(device.quote_ask);
+  const spreadPoints = number(statusTelemetry.spreadPoints);
+  const quoteReady = connection.connected && connection.quoteFresh &&
+    quoteBid !== null && quoteAsk !== null && quoteAsk >= quoteBid &&
+    spreadPoints !== null && spreadPoints <= MAX_SPREAD_POINTS;
+
+  let breakout = "NOT_READY";
+  if (openingRangeReady && latestM1 && priorM1) {
+    if (latestM1.close > openingRange.high && priorM1.close > openingRange.high) breakout = "UP";
+    else if (latestM1.close < openingRange.low && priorM1.close < openingRange.low) breakout = "DOWN";
+    else breakout = "NO_CONFIRMED_BREAKOUT";
+  }
+
+  const atrValue = m15.indicators.valid ? number(m15.indicators.atr14) : null;
+  const lateEntry = direction !== "WAIT" && m5.indicators.valid && atrValue > 0 &&
+    Math.abs(m5.indicators.price - m5.indicators.ema20) > atrValue * 1.5;
+  const expectedBreakoutDirection = direction === "BUY" ? "UP" : direction === "SELL" ? "DOWN" : "NONE";
+  const isReopenWindow = gapIsRecent && openingBars <= 90;
+  const reopenConditions = sessionOpen === true && isReopenWindow &&
+    openingRangeReady && breakout === expectedBreakoutDirection &&
+    direction !== "WAIT" && m1Confirms && quoteReady && !lateEntry &&
+    atrValue !== null && atrValue > 0;
+
+  const regularQualified = !isReopenWindow && sessionOpen === true &&
+    direction !== "WAIT" && m1Confirms && quoteReady && !lateEntry &&
+    m5.indicators.valid && m5.indicators.structure &&
+    (direction === "BUY"
+      ? m5.indicators.structure.direction === "BULLISH" || m5.indicators.structure.bullishEngulfing
+      : m5.indicators.structure.direction === "BEARISH" || m5.indicators.structure.bearishEngulfing);
+  const qualified = reopenConditions || regularQualified;
+
+  const entry = qualified ? (direction === "BUY" ? quoteAsk : quoteBid) : null;
+  const stopDistance = qualified ? atrValue * 1.2 : null;
+  const stopLoss = qualified ? (direction === "BUY" ? entry - stopDistance : entry + stopDistance) : null;
+  const targets = qualified ? [1, 1.5, 2].map(r =>
+    round(direction === "BUY" ? entry + stopDistance * r : entry - stopDistance * r, 3)
+  ) : [null, null, null];
+
+  const blockers = [];
+  if (sessionOpen !== true) blockers.push(sessionOpen === false
+    ? "Exness reports the XAUUSDm trading session is closed."
+    : "Exact MT5 trading-session schedule is unavailable.");
+  if (!connection.connected) blockers.push("MT5 heartbeat/account telemetry is not current.");
+  if (!connection.quoteFresh) blockers.push("A fresh Exness quote is required.");
+  if (spreadPoints === null || spreadPoints > MAX_SPREAD_POINTS) blockers.push("Spread is missing or above the configured limit.");
+  if (!coreValid) blockers.push("Fresh valid M30, M15 and M5 broker candles are required.");
+  if (direction === "WAIT") blockers.push("M30, M15 and M5 do not agree on one direction.");
+  if (!m1Confirms) blockers.push("M1 has not confirmed the higher-timeframe direction.");
+  if (isReopenWindow && !openingRangeReady) blockers.push("The first 15 completed M1 candles are still building the opening range.");
+  if (isReopenWindow && openingRangeReady && breakout !== expectedBreakoutDirection) blockers.push("Two consecutive M1 closes have not confirmed a breakout in the aligned direction.");
+  if (lateEntry) blockers.push("Price is extended from M5 EMA20; do not chase the move.");
+
+  const priorSessionCandles = gapIsRecent && m30.candles.length
+    ? m30.candles.slice(Math.max(0, gap.index > 0 ? m30.candles.findIndex(c => c.time >= m1.candles[gap.index - 1].time) - 48 : 0),
+        Math.max(0, m30.candles.findIndex(c => c.time >= m1.candles[gap.index].time)))
+    : [];
+  const priorRangeCandles = priorSessionCandles.length ? priorSessionCandles : m30.candles.slice(-48);
+  const priorSessionRange = priorRangeCandles.length ? {
+    high: round(Math.max(...priorRangeCandles.map(c => c.high)), 3),
+    low: round(Math.min(...priorRangeCandles.map(c => c.low)), 3),
+    label: gapIsRecent ? "Pre-reopen broker candles (available history)" : "Recent M30 reference range"
+  } : null;
+
+  const sessionLabel = sessionOpen === true
+    ? (isReopenWindow ? "WEEKEND_REOPEN_WINDOW" : "REGULAR_SESSION")
+    : sessionOpen === false ? "MARKET_CLOSED" : "SESSION_UNKNOWN";
+  const entryStatus = qualified ? "QUALIFIED_SETUP" :
+    sessionOpen !== true ? "WAIT_MARKET_OPEN" :
+    isReopenWindow && !openingRangeReady ? "BUILDING_OPENING_RANGE" :
+    "WAIT_FOR_CONFIRMATION";
+
+  return json({
+    success: true, readOnly: true, executionPolicy: "DEMO_ONLY",
+    symbol: SYMBOL, generatedAt, sessionStatus: sessionLabel,
+    brokerSessionOpen: sessionOpen, nextOpenAt,
+    connection: {
+      connected: connection.connected, quoteFresh: connection.quoteFresh,
+      bid: quoteBid, ask: quoteAsk, spreadPoints,
+      quoteAgeSeconds: connection.quoteAgeSeconds
+    },
+    weekendReopen: {
+      detected: gapIsRecent,
+      gap: gapIsRecent ? gap : null,
+      openingBars,
+      openingRange,
+      breakout,
+      priorSessionRange
+    },
+    marketDirection: direction,
+    directionLabel: direction === "BUY" ? "BULLISH" : direction === "SELL" ? "BEARISH" : "MIXED / UNCONFIRMED",
+    timeframeEvidence: Object.fromEntries(["30m", "15m", "5m", "1m"].map(tf => {
+      const item = frames[tf];
+      return [tf, {
+        trend: item.indicators.valid ? item.indicators.trend : "UNAVAILABLE",
+        fresh: item.fresh, ageSeconds: item.ageSeconds,
+        rsi14: item.indicators.valid ? round(item.indicators.rsi14, 2) : null,
+        atr14: item.indicators.valid ? round(item.indicators.atr14, 3) : null,
+        structure: item.indicators.valid ? item.indicators.structure : null
+      }];
+    })),
+    openingMovement: gapIsRecent ? (gap.gapPrice > 0 ? "GAP_UP" : gap.gapPrice < 0 ? "GAP_DOWN" : "FLAT") : "NOT_DETECTED",
+    openingGapPrice: gapIsRecent ? gap.gapPrice : null,
+    openingRange, priorSessionRange,
+    breakout, entryStatus, qualified,
+    entryReference: entry === null ? null : round(entry, 3),
+    stopLoss: stopLoss === null ? null : round(stopLoss, 3),
+    takeProfit1: targets[0], takeProfit2: targets[1], takeProfit3: targets[2],
+    riskReward: qualified ? 2 : null,
+    evidenceScore: Math.min(100,
+      (coreValid ? 35 : 0) + (direction !== "WAIT" ? 20 : 0) +
+      (m1Confirms ? 15 : 0) + (quoteReady ? 15 : 0) +
+      (isReopenWindow && openingRangeReady && breakout === expectedBreakoutDirection ? 15 : 0)),
+    blockers,
+    nextStep: qualified
+      ? "A broker-data setup passed the opening/regular-session filters. It remains read-only and is not an order or a guarantee."
+      : blockers.join(" "),
+    note: "Uses Exness MT5 candles, quote and broker-reported trading sessions. The weekend gap is detected from the timestamp discontinuity between broker candles. The first 15 completed M1 candles define the opening range; two consecutive M1 closes are required beyond that range. Evidence score is not a win probability. No trade command is created."
+  });
+}
+
 async function liveMultiTimeframeScanRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -4873,7 +5096,7 @@ async function handleRequest(request, env) {
       return mt5CalendarUploadRoute(request, env);
     }
 
-    if (method === "GET" && path === "/api/intelligence/scan") {
+    if (method === "GET" && path === "/api/intelligence/weekend-reopen") {\n      return weekendReopenIntelligenceRoute(request, env);\n    }\n\n    if (method === "GET" && path === "/api/intelligence/scan") {
       return liveMultiTimeframeScanRoute(request, env);
     }
 
