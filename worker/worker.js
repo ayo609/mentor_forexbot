@@ -25,7 +25,7 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 const SYMBOL = "XAUUSDm";
-const STRATEGY_VERSION = "MFB-AUTO-1.2";
+const STRATEGY_VERSION = "MFB-AUTO-1.3-REOPEN";
 
 const MAX_TELEMETRY_AGE_SECONDS = 120;
 const MAX_QUOTE_AGE_SECONDS = 60;
@@ -2264,6 +2264,51 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   }
 
   const candidate = buildTechnicalCandidate(marketData);
+
+  // Weekend reopening execution gate: the first eligible trade after a
+  // Friday-to-Sunday/Monday data gap must wait for a completed M1 opening
+  // range and two consecutive M1 closes in the same direction as the
+  // M5/M15/M30 technical candidate. This never overrides existing risk gates.
+  const reopenM1Candles = await getLatestBrokerCandles(db, device, "1m", 300);
+  const weekendGap = getWeekendGap(reopenM1Candles);
+  const weekendGapRecent = Boolean(
+    weekendGap && reopenM1Candles.length - weekendGap.index <= 90
+  );
+  if (weekendGapRecent && ["BUY", "SELL"].includes(candidate.signal)) {
+    const openingCandles = reopenM1Candles.slice(weekendGap.index);
+    if (openingCandles.length < 15) {
+      return {
+        success: true, signal: "WAIT", execution: "WAIT_REOPEN_RANGE",
+        reason: "Weekend reopening detected. Waiting for 15 completed M1 candles to establish the opening range.",
+        strategyVersion: STRATEGY_VERSION
+      };
+    }
+    const openingHigh = Math.max(...openingCandles.slice(0, 15).map(c => c.high));
+    const openingLow = Math.min(...openingCandles.slice(0, 15).map(c => c.low));
+    const latestM1 = reopenM1Candles.at(-1);
+    const priorM1 = reopenM1Candles.at(-2);
+    const m1Indicators = calculateTimeframeIndicators(reopenM1Candles, "1m");
+    const alignedBreakout = candidate.signal === "BUY"
+      ? latestM1.close > openingHigh && priorM1.close > openingHigh
+      : latestM1.close < openingLow && priorM1.close < openingLow;
+    const m1Aligned = m1Indicators.valid &&
+      m1Indicators.trend === (candidate.signal === "BUY" ? "BULLISH" : "BEARISH");
+    const m15Atr = number(marketData["15m"]?.indicators?.atr14);
+    const m5Data = marketData["5m"]?.indicators;
+    const notExtended = m15Atr !== null && m15Atr > 0 && m5Data?.valid &&
+      Math.abs(m5Data.price - m5Data.ema20) <= m15Atr * 1.5;
+    if (!alignedBreakout || !m1Aligned || !notExtended) {
+      return {
+        success: true, signal: "WAIT", execution: "WAIT_REOPEN_CONFIRMATION",
+        reason: "Weekend reopening detected. A trade is withheld until two consecutive M1 closes break the 15-minute opening range in the aligned direction, M1 confirms the trend, and price is not extended.",
+        openingRange: { high: round(openingHigh, 3), low: round(openingLow, 3) },
+        breakoutConfirmed: alignedBreakout,
+        m1Confirmed: m1Aligned,
+        notExtended,
+        strategyVersion: STRATEGY_VERSION
+      };
+    }
+  }
 
   if (!["BUY", "SELL"].includes(candidate.signal)) {
     return {
