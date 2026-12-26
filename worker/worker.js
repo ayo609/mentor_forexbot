@@ -2266,7 +2266,7 @@ async function runAutomatedTradingCycle(env, userUid, device) {
   const candidate = buildTechnicalCandidate(marketData);
 
   // Weekend reopening execution gate: the first eligible trade after a
-  // Friday-to-Sunday/Monday data gap must wait for a completed M1 opening
+  // weekend/extended-closure data gap must wait for a completed M1 opening
   // range and two consecutive M1 closes in the same direction as the
   // M5/M15/M30 technical candidate. This never overrides existing risk gates.
   const reopenM1Candles = await getLatestBrokerCandles(db, device, "1m", 300);
@@ -4771,11 +4771,10 @@ function getWeekendGap(candles) {
   let found = null;
   for (let i = 1; i < candles.length; i++) {
     const gapSeconds = candles[i].time - candles[i - 1].time;
-    if (gapSeconds < 6 * 3600) continue;
-    const previousDay = new Date(candles[i - 1].time * 1000).getUTCDay();
-    const nextDay = new Date(candles[i].time * 1000).getUTCDay();
-    const weekend = previousDay === 5 && (nextDay === 0 || nextDay === 1);
-    if (weekend) {
+    // A gap of at least 24 hours identifies a weekend or extended
+    // broker-market closure without assuming the broker's server timezone.
+    if (gapSeconds < 24 * 3600) continue;
+    {
       found = {
         index: i,
         gapSeconds,
