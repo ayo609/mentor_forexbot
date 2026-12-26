@@ -273,6 +273,7 @@ td{font-family:"DM Mono";font-size:10px}
   <button class="nav-btn" data-page="technical"><span class="nav-icon">⌁</span>Technical Analysis</button>
   <button class="nav-btn" data-page="intelligence"><span class="nav-icon">✧</span>AI Intelligence</button>
   <button class="nav-btn" data-page="scanner"><span class="nav-icon">⌕</span>XAUUSD Scanner</button>
+  <button class="nav-btn" data-page="weekendreopen"><span class="nav-icon">◷</span>Weekend Reopen</button>
   <div class="nav-label">FOREX INTELLIGENCE</div>
   <button class="nav-btn" data-page="calendar"><span class="nav-icon">▦</span>Economic Calendar</button>
   <button class="nav-btn" data-page="forexnews"><span class="nav-icon">▤</span>Forex News</button>
@@ -697,28 +698,6 @@ td{font-family:"DM Mono";font-size:10px}
 <div class="notice">This XAUUSDm scalping workflow uses only M30, M15, M5 and M1. Higher timeframes are excluded.</div>
 <div class="live-scan-shell"><div class="live-scan-head"><div><h3>Mentor Neural Scan Engine · XAUUSDm</h3><p>Broker-sourced market data · read-only intelligence · no order execution</p></div><span class="live-scan-status" id="liveScanStatus">ENGINE STANDBY</span></div><div class="live-engine-row"><div class="live-engine" id="liveScanEngine"><span class="live-engine-ring"></span><div class="live-engine-core">⚙</div></div><div><div class="metric-label">LIVE MARKET BIAS</div><div class="metric-value" id="liveScanBias">AWAITING SCAN</div><p class="help" id="liveScanSummary">Press Analyse to inspect M30, M15, M5 and M1.</p><div class="live-scan-controls"><button class="btn gold" id="runLiveScanBtn" type="button">INITIATE 4-TF SCAN</button><span class="help" id="liveScanUpdated">No scan received yet</span></div><div class="data-row"><span>MT5 bid / ask</span><strong id="liveScanQuote">—</strong></div><div class="data-row"><span>Spread</span><strong id="liveScanSpread">—</strong></div><div class="data-row"><span>M1 entry timing</span><strong id="liveScanEntryTiming">—</strong></div></div></div><div class="live-tf-grid" id="liveTimeframeGrid"><div class="live-tf-tile wait"><strong>M30</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M15</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M5</strong><b>WAITING</b><small>Awaiting broker candles</small></div><div class="live-tf-tile wait"><strong>M1</strong><b>WAITING</b><small>Awaiting broker candles</small></div></div><div class="live-scan-summary" id="liveScanDetails">M30 establishes immediate direction; M15 confirms the setup; M5 evaluates entry structure and momentum; M1 checks entry timing.</div></div>
 
-<div class="card weekend-reopen-panel" id="weekendReopenPanel" style="margin-top:16px">
-  <div class="card-head"><div><h3>Weekend Reopen & Early Entry Intelligence</h3><p class="help">Exness XAUUSDm broker data · opening-gap detection · M30/M15/M5/M1 confirmation</p></div><span class="chip" id="reopenSessionChip">CHECKING SESSION</span></div>
-  <div class="grid three-col">
-    <div class="signal-cell"><span>MARKET SESSION</span><strong id="reopenSessionStatus">Checking…</strong></div>
-    <div class="signal-cell"><span>NEXT BROKER OPEN</span><strong id="reopenNextOpen">—</strong></div>
-    <div class="signal-cell"><span>MARKET DIRECTION</span><strong id="reopenDirection">—</strong></div>
-    <div class="signal-cell"><span>WEEKEND GAP</span><strong id="reopenGap">—</strong></div>
-    <div class="signal-cell"><span>OPENING RANGE · M1</span><strong id="reopenRange">Building…</strong></div>
-    <div class="signal-cell"><span>BREAKOUT STATUS</span><strong id="reopenBreakout">—</strong></div>
-  </div>
-  <div class="data-row"><span>Entry readiness</span><strong id="reopenEntryStatus">Waiting for broker data</strong></div>
-  <div class="grid three-col" style="margin-top:10px">
-    <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="reopenEntry">—</strong></div>
-    <div class="signal-cell"><span>STOP LOSS</span><strong id="reopenSL">—</strong></div>
-    <div class="signal-cell"><span>TAKE PROFIT 1 / 2 / 3</span><strong id="reopenTPs">—</strong></div>
-  </div>
-  <div class="data-row"><span>Evidence score · not win probability</span><strong id="reopenScore">—</strong></div>
-  <p class="help" id="reopenExplanation">Preparing the broker-session and opening-movement assessment.</p>
-  <div class="scanner-notes" id="reopenBlockers">Waiting for authenticated MT5 market data.</div>
-  <div class="btn-row"><button class="btn" id="refreshReopenBtn" type="button">REFRESH REOPEN ANALYSIS</button><span class="help" id="reopenUpdated">Not yet updated</span></div>
-  <p class="help">Read-only intelligence. It does not create orders. During a weekend reopening, the first 15 completed M1 candles define the opening range and two consecutive M1 closes are required to confirm a breakout. No entry is displayed until all filters pass.</p>
-</div>
 
 <div class="notice">Screenshots complement live MT5 data. They are visual evidence only, not live quotes, and cannot authorize or execute trades.</div>
 <div class="grid two-col scanner-upload-grid">
@@ -928,6 +907,31 @@ td{font-family:"DM Mono";font-size:10px}
 
 </section>
 
+<!-- WEEKEND REOPEN INTELLIGENCE -->
+<section class="page" id="page-weekendreopen">
+<div class="card weekend-reopen-panel" id="weekendReopenPanel" style="margin-top:16px">
+  <div class="card-head"><div><h3>Weekend Reopen & Early Entry Intelligence</h3><p class="help">Exness XAUUSDm broker data · opening-gap detection · M30/M15/M5/M1 confirmation</p></div><span class="chip" id="reopenSessionChip">CHECKING SESSION</span></div>
+  <div class="grid three-col">
+    <div class="signal-cell"><span>MARKET SESSION</span><strong id="reopenSessionStatus">Checking…</strong></div>
+    <div class="signal-cell"><span>NEXT BROKER OPEN</span><strong id="reopenNextOpen">—</strong></div>
+    <div class="signal-cell"><span>MARKET DIRECTION</span><strong id="reopenDirection">—</strong></div>
+    <div class="signal-cell"><span>WEEKEND GAP</span><strong id="reopenGap">—</strong></div>
+    <div class="signal-cell"><span>OPENING RANGE · M1</span><strong id="reopenRange">Building…</strong></div>
+    <div class="signal-cell"><span>BREAKOUT STATUS</span><strong id="reopenBreakout">—</strong></div>
+  </div>
+  <div class="data-row"><span>Entry readiness</span><strong id="reopenEntryStatus">Waiting for broker data</strong></div>
+  <div class="grid three-col" style="margin-top:10px">
+    <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="reopenEntry">—</strong></div>
+    <div class="signal-cell"><span>STOP LOSS</span><strong id="reopenSL">—</strong></div>
+    <div class="signal-cell"><span>TAKE PROFIT 1 / 2 / 3</span><strong id="reopenTPs">—</strong></div>
+  </div>
+  <div class="data-row"><span>Evidence score · not win probability</span><strong id="reopenScore">—</strong></div>
+  <p class="help" id="reopenExplanation">Preparing the broker-session and opening-movement assessment.</p>
+  <div class="scanner-notes" id="reopenBlockers">Waiting for authenticated MT5 market data.</div>
+  <div class="btn-row"><button class="btn" id="refreshReopenBtn" type="button">REFRESH REOPEN ANALYSIS</button><span class="help" id="reopenUpdated">Not yet updated</span></div>
+  <p class="help">Read-only intelligence. It does not create orders. During a weekend reopening, the first 15 completed M1 candles define the opening range and two consecutive M1 closes are required to confirm a breakout. No entry is displayed until all filters pass.</p>
+</div>
+</section>
 
 <!-- ECONOMIC CALENDAR -->
 <section class="page" id="page-calendar">
@@ -1213,6 +1217,7 @@ const pageTitles = {
   technical:"Technical Analysis",
   intelligence:"AI Intelligence",
   scanner:"XAUUSD Chart Scanner",
+  weekendreopen:"Weekend Reopen & Early Entry Intelligence",
   calendar:"Economic Calendar",
   forexnews:"Forex News Intelligence",
   globaldata:"Global Market Data",
@@ -1239,6 +1244,8 @@ document.querySelectorAll(".nav-btn[data-page]").forEach(button=>{
 
     if(page==="scanner"||page==="technical")startLiveScannerMonitoring();
     else stopLiveScannerMonitoring();
+    if(page==="weekendreopen")startWeekendReopenMonitoring();
+    else stopWeekendReopenMonitoring();
     if(page==="history")loadHistory();
     if(page==="forexnews"||page==="globaldata"||page==="calendar")loadIntelligenceFeeds();
     if(page==="settings"&&currentUser)loadMT5Devices();
@@ -2774,17 +2781,24 @@ $("refreshReopenBtn")?.addEventListener("click",runWeekendReopenIntelligence);
 
 function startLiveScannerMonitoring(){
   runLiveScanner();
-  runWeekendReopenIntelligence();
   if(liveScannerTimer)clearInterval(liveScannerTimer);
   liveScannerTimer=setInterval(()=>{
-    if(document.visibilityState==="visible"){
-      runLiveScanner();
-      runWeekendReopenIntelligence();
-    }
+    if(document.visibilityState==="visible")runLiveScanner();
   },30000);
 }
 function stopLiveScannerMonitoring(){
   if(liveScannerTimer){clearInterval(liveScannerTimer);liveScannerTimer=null;}
+}
+let weekendReopenTimer=null;
+function startWeekendReopenMonitoring(){
+  runWeekendReopenIntelligence();
+  if(weekendReopenTimer)clearInterval(weekendReopenTimer);
+  weekendReopenTimer=setInterval(()=>{
+    if(document.visibilityState==="visible")runWeekendReopenIntelligence();
+  },30000);
+}
+function stopWeekendReopenMonitoring(){
+  if(weekendReopenTimer){clearInterval(weekendReopenTimer);weekendReopenTimer=null;}
 }
 $("runLiveScanBtn").addEventListener("click",runLiveScanner);
 $("runTechnicalLiveScanBtn")?.addEventListener("click",async()=>{const b=$("runTechnicalLiveScanBtn");b.disabled=true;b.textContent="SCANNING LIVE CHART…";try{await runLiveScanner();}finally{b.disabled=false;b.textContent="◎ SCAN LIVE CHART";}});
