@@ -5096,7 +5096,11 @@ async function handleRequest(request, env) {
       return mt5CalendarUploadRoute(request, env);
     }
 
-    if (method === "GET" && path === "/api/intelligence/weekend-reopen") {\n      return weekendReopenIntelligenceRoute(request, env);\n    }\n\n    if (method === "GET" && path === "/api/intelligence/scan") {
+    if (method === "GET" && path === "/api/intelligence/weekend-reopen") {
+      return weekendReopenIntelligenceRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/intelligence/scan") {
       return liveMultiTimeframeScanRoute(request, env);
     }
 
