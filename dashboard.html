@@ -923,6 +923,7 @@ td{font-family:"DM Mono";font-size:10px}
   <div class="data-row"><span>Independent data provider</span><strong id="reopenDataProvider">Checking external feed…</strong></div>
   <div class="data-row"><span>Quote freshness / market state</span><strong id="reopenDataFreshness">—</strong></div>
   <div class="data-row"><span>Last external quote</span><strong id="reopenQuoteTime">—</strong></div>
+  <div class="data-row"><span>Secondary spot cross-check</span><strong id="reopenCrossCheck">Waiting for second source</strong></div>
   <div class="grid four-col" style="margin-top:10px">
     <div class="signal-cell"><span>M30 · DIRECTION</span><strong id="reopenM30">—</strong></div>
     <div class="signal-cell"><span>M15 · CONFIRMATION</span><strong id="reopenM15">—</strong></div>
@@ -2759,8 +2760,11 @@ async function runWeekendReopenIntelligence(){
     set("reopenDirection",result.directionLabel||"UNCONFIRMED");
     set("reopenExternalPrice",result.connection?.mid!=null?Number(result.connection.mid).toFixed(3):"NO LIVE QUOTE");
     set("reopenDataProvider",(result.dataSource?.provider||"External provider")+" · "+(result.dataSource?.indicative?"INDICATIVE":"UNVERIFIED"));
-    set("reopenDataFreshness",(result.dataSource?.quoteFresh?"FRESH":"STALE / UNAVAILABLE")+" · "+String(result.dataSource?.marketState||"unknown").toUpperCase());
+    const cross=result.dataSource?.secondaryCrossCheck||{};
+    const crossLabel=cross.fresh?(cross.agrees?"2-SOURCE AGREEMENT":"SOURCE DIVERGENCE"):"SECOND SOURCE UNAVAILABLE";
+    set("reopenDataFreshness",(result.dataSource?.quoteFresh?"PRIMARY FRESH":"PRIMARY STALE")+" · "+String(result.dataSource?.marketState||"unknown").toUpperCase()+" · "+crossLabel);
     set("reopenQuoteTime",result.dataSource?.quoteTimestamp?new Date(result.dataSource.quoteTimestamp).toLocaleString():"Timestamp unavailable");
+    set("reopenCrossCheck",cross.fresh?(cross.agrees?"AGREES · "+cross.price+" · "+cross.divergencePercent+"% difference":"DIVERGENCE · "+cross.price+" · "+cross.divergencePercent+"% difference"):(cross.error||"Unavailable / stale"));
     const tf=result.timeframeEvidence||{};
     const tfLabel=(item)=>item?(item.trend||"UNAVAILABLE")+(item.fresh?" · FRESH":" · STALE"):"UNAVAILABLE";
     set("reopenM30",tfLabel(tf["30m"]));
@@ -2770,10 +2774,14 @@ async function runWeekendReopenIntelligence(){
     const structure=result.technicalStructure||{};
     set("reopenStructureDetails",[
       "M5 structure: "+(structure.marketStructure||"Unavailable"),
+      "Swing sequence: "+(structure.trendSequence||"Unavailable"),
       "BOS: "+(structure.bos||"None"),
       "CHoCH: "+(structure.choch||"None"),
       "Liquidity: "+(structure.liquiditySweep||"None"),
-      "FVG: "+(structure.fairValueGap?structure.fairValueGap.type+" "+structure.fairValueGap.low+"–"+structure.fairValueGap.high:"None detected")
+      "FVG: "+(structure.fairValueGap?structure.fairValueGap.type+" "+structure.fairValueGap.low+"–"+structure.fairValueGap.high+" ("+structure.fairValueGap.status+")":"None detected"),
+      "Order block: "+(structure.orderBlock?structure.orderBlock.direction+" "+structure.orderBlock.low+"–"+structure.orderBlock.high+" ("+structure.orderBlock.status+")":"No candidate detected"),
+      "Dealing range: "+(structure.dealingRange?structure.dealingRange.low+"–"+structure.dealingRange.high+" · EQ "+structure.dealingRange.equilibrium:"Unavailable"),
+      "Location: "+(structure.premiumDiscount||"Unavailable")
     ].join(" · "));
     set("reopenGap",result.weekendReopen?.detected?(Number(result.openingGapPrice||0)>0?"+":"")+Number(result.openingGapPrice||0).toFixed(3):"No recent weekend gap");
     set("reopenRange",result.openingRange?Number(result.openingRange.low).toFixed(3)+" – "+Number(result.openingRange.high).toFixed(3):"Building / unavailable");
