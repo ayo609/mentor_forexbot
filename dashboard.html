@@ -2758,13 +2758,19 @@ async function runWeekendReopenIntelligence(){
     set("reopenSessionChip",session.replaceAll("_"," "));
     set("reopenNextOpen",result.nextOpenAt?new Date(result.nextOpenAt).toLocaleString():(result.brokerSessionOpen===true?"OPEN NOW":"Schedule unavailable"));
     set("reopenDirection",result.directionLabel||"UNCONFIRMED");
-    set("reopenExternalPrice",result.connection?.mid!=null?Number(result.connection.mid).toFixed(3):"NO LIVE QUOTE");
+    set("reopenExternalPrice",result.connection?.mid!=null
+      ? Number(result.connection.mid).toFixed(3)+(result.connection?.quoteFresh===true?" · LIVE REFERENCE":" · LAST KNOWN / STALE")
+      : "NO LIVE QUOTE");
     set("reopenDataProvider",(result.dataSource?.provider||"External provider")+" · "+(result.dataSource?.indicative?"INDICATIVE":"UNVERIFIED"));
     const crossStatus=result.dataSource?.secondaryCrossCheck||{};
     const crossLabel=crossStatus.fresh?(crossStatus.agrees?"2-SOURCE AGREEMENT":"SOURCE DIVERGENCE"):"SECOND SOURCE UNAVAILABLE";
     set("reopenDataFreshness",(result.dataSource?.quoteFresh?"PRIMARY FRESH":"PRIMARY STALE")+" · "+String(result.dataSource?.marketState||"unknown").toUpperCase()+" · "+crossLabel);
     set("reopenQuoteTime",result.dataSource?.quoteTimestamp?new Date(result.dataSource.quoteTimestamp).toLocaleString():"Timestamp unavailable");
-    set("reopenCrossCheck",cross.fresh?(cross.agrees?"AGREES · "+cross.price+" · "+cross.divergencePercent+"% difference":"DIVERGENCE · "+cross.price+" · "+cross.divergencePercent+"% difference"):(cross.error||"Unavailable / stale"));
+    set("reopenCrossCheck",crossStatus.fresh
+      ? (crossStatus.agrees?"AGREES · ":"DIVERGENCE · ")+
+        (crossStatus.price!=null?Number(crossStatus.price).toFixed(3):"PRICE UNAVAILABLE")+
+        (crossStatus.divergencePercent!=null?" · "+crossStatus.divergencePercent+"% difference":"")
+      : (crossStatus.error||"Unavailable / stale"));
     const tf=result.timeframeEvidence||{};
     const tfLabel=(item)=>item?(item.trend||"UNAVAILABLE")+(item.fresh?" · FRESH":" · STALE"):"UNAVAILABLE";
     set("reopenM30",tfLabel(tf["30m"]));
