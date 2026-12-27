@@ -910,15 +910,25 @@ td{font-family:"DM Mono";font-size:10px}
 <!-- WEEKEND REOPEN INTELLIGENCE -->
 <section class="page" id="page-weekendreopen">
 <div class="card weekend-reopen-panel" id="weekendReopenPanel" style="margin-top:16px">
-  <div class="card-head"><div><h3>Weekend Reopen & Early Entry Intelligence</h3><p class="help">Exness XAUUSDm broker data · opening-gap detection · M30/M15/M5/M1 confirmation</p></div><span class="chip" id="reopenSessionChip">CHECKING SESSION</span></div>
+  <div class="card-head"><div><h3>Weekend Reopen & Early Entry Intelligence</h3><p class="help">Independent external XAUUSD reference feed · opening-gap detection · M30/M15/M5/M1 confirmation · read-only analysis</p></div><span class="chip" id="reopenSessionChip">CHECKING SESSION</span></div>
   <div class="grid three-col">
     <div class="signal-cell"><span>MARKET SESSION</span><strong id="reopenSessionStatus">Checking…</strong></div>
-    <div class="signal-cell"><span>NEXT BROKER OPEN</span><strong id="reopenNextOpen">—</strong></div>
+    <div class="signal-cell"><span>EXTERNAL XAUUSD PRICE</span><strong id="reopenExternalPrice">—</strong></div>
     <div class="signal-cell"><span>MARKET DIRECTION</span><strong id="reopenDirection">—</strong></div>
     <div class="signal-cell"><span>WEEKEND GAP</span><strong id="reopenGap">—</strong></div>
     <div class="signal-cell"><span>OPENING RANGE · M1</span><strong id="reopenRange">Building…</strong></div>
     <div class="signal-cell"><span>BREAKOUT STATUS</span><strong id="reopenBreakout">—</strong></div>
   </div>
+  <div class="data-row"><span>Independent data provider</span><strong id="reopenDataProvider">Checking external feed…</strong></div>
+  <div class="data-row"><span>Quote freshness / market state</span><strong id="reopenDataFreshness">—</strong></div>
+  <div class="data-row"><span>Last external quote</span><strong id="reopenQuoteTime">—</strong></div>
+  <div class="grid four-col" style="margin-top:10px">
+    <div class="signal-cell"><span>M30 · DIRECTION</span><strong id="reopenM30">—</strong></div>
+    <div class="signal-cell"><span>M15 · CONFIRMATION</span><strong id="reopenM15">—</strong></div>
+    <div class="signal-cell"><span>M5 · STRUCTURE</span><strong id="reopenM5">—</strong></div>
+    <div class="signal-cell"><span>M1 · TIMING</span><strong id="reopenM1">—</strong></div>
+  </div>
+  <p class="help" id="reopenStructureDetails">Structure, liquidity and momentum analysis will appear here.</p>
   <div class="data-row"><span>Entry readiness</span><strong id="reopenEntryStatus">Waiting for broker data</strong></div>
   <div class="grid three-col" style="margin-top:10px">
     <div class="signal-cell"><span>ENTRY REFERENCE</span><strong id="reopenEntry">—</strong></div>
@@ -927,9 +937,9 @@ td{font-family:"DM Mono";font-size:10px}
   </div>
   <div class="data-row"><span>Evidence score · not win probability</span><strong id="reopenScore">—</strong></div>
   <p class="help" id="reopenExplanation">Preparing the broker-session and opening-movement assessment.</p>
-  <div class="scanner-notes" id="reopenBlockers">Waiting for authenticated MT5 market data.</div>
+  <div class="scanner-notes" id="reopenBlockers">Waiting for independent external XAUUSD market data.</div>
   <div class="btn-row"><button class="btn" id="refreshReopenBtn" type="button">REFRESH REOPEN ANALYSIS</button><span class="help" id="reopenUpdated">Not yet updated</span></div>
-  <p class="help">Read-only intelligence. It does not create orders. During a weekend reopening, the first 15 completed M1 candles define the opening range and two consecutive M1 closes are required to confirm a breakout. No entry is displayed until all filters pass.</p>
+  <p class="help">Read-only intelligence. No automated trading or MT5 connection is required for this analysis. External XAUUSD reference prices may differ from Exness XAUUSDm. During reopening, the first 15 completed M1 candles define the opening range and two consecutive M1 closes must confirm a breakout. No entry is displayed until all data and technical filters pass.</p>
 </div>
 </section>
 
@@ -2738,7 +2748,7 @@ async function runWeekendReopenIntelligence(){
   const btn=$("refreshReopenBtn");
   if(btn){btn.disabled=true;btn.textContent="UPDATING…";}
   try{
-    const result=await authenticatedRequest("/api/intelligence/weekend-reopen");
+    const result=await authenticatedRequest("/api/intelligence/weekend-reopen/external");
     if(result.success!==true)throw new Error(result.error||"Weekend reopening analysis failed.");
     const set=(id,value)=>{const el=$(id);if(el)el.textContent=value??"—";};
     const session=result.sessionStatus||"SESSION_UNKNOWN";
@@ -2746,6 +2756,24 @@ async function runWeekendReopenIntelligence(){
     set("reopenSessionChip",session.replaceAll("_"," "));
     set("reopenNextOpen",result.nextOpenAt?new Date(result.nextOpenAt).toLocaleString():(result.brokerSessionOpen===true?"OPEN NOW":"Schedule unavailable"));
     set("reopenDirection",result.directionLabel||"UNCONFIRMED");
+    set("reopenExternalPrice",result.connection?.mid!=null?Number(result.connection.mid).toFixed(3):"NO LIVE QUOTE");
+    set("reopenDataProvider",(result.dataSource?.provider||"External provider")+" · "+(result.dataSource?.indicative?"INDICATIVE":"UNVERIFIED"));
+    set("reopenDataFreshness",(result.dataSource?.quoteFresh?"FRESH":"STALE / UNAVAILABLE")+" · "+String(result.dataSource?.marketState||"unknown").toUpperCase());
+    set("reopenQuoteTime",result.dataSource?.quoteTimestamp?new Date(result.dataSource.quoteTimestamp).toLocaleString():"Timestamp unavailable");
+    const tf=result.timeframeEvidence||{};
+    const tfLabel=(item)=>item?(item.trend||"UNAVAILABLE")+(item.fresh?" · FRESH":" · STALE"):"UNAVAILABLE";
+    set("reopenM30",tfLabel(tf["30m"]));
+    set("reopenM15",tfLabel(tf["15m"]));
+    set("reopenM5",tfLabel(tf["5m"]));
+    set("reopenM1",tfLabel(tf["1m"]));
+    const structure=result.technicalStructure||{};
+    set("reopenStructureDetails",[
+      "M5 structure: "+(structure.marketStructure||"Unavailable"),
+      "BOS: "+(structure.bos||"None"),
+      "CHoCH: "+(structure.choch||"None"),
+      "Liquidity: "+(structure.liquiditySweep||"None"),
+      "FVG: "+(structure.fairValueGap?structure.fairValueGap.type+" "+structure.fairValueGap.low+"–"+structure.fairValueGap.high:"None detected")
+    ].join(" · "));
     set("reopenGap",result.weekendReopen?.detected?(Number(result.openingGapPrice||0)>0?"+":"")+Number(result.openingGapPrice||0).toFixed(3):"No recent weekend gap");
     set("reopenRange",result.openingRange?Number(result.openingRange.low).toFixed(3)+" – "+Number(result.openingRange.high).toFixed(3):"Building / unavailable");
     set("reopenBreakout",result.breakout||"—");
@@ -2770,7 +2798,7 @@ async function runWeekendReopenIntelligence(){
   }catch(error){
     setText("reopenExplanation",error.message);
     setText("reopenEntryStatus","ANALYSIS UNAVAILABLE");
-    setText("reopenUpdated","Check MT5 connection and retry.");
+    setText("reopenUpdated","Check external market-data availability and retry.");
     return null;
   }finally{
     if(btn){btn.disabled=false;btn.textContent="REFRESH REOPEN ANALYSIS";}
