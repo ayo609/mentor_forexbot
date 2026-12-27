@@ -4789,6 +4789,425 @@ function getWeekendGap(candles) {
   return found;
 }
 
+
+/* ------------------------------------------------------------
+ * INDEPENDENT XAUUSD MARKET INTELLIGENCE
+ * Read-only external feed. Never creates or queues MT5 orders.
+ * Primary public source: biquote XAUUSD (indicative, non-Exness).
+ * ------------------------------------------------------------ */
+
+const EXTERNAL_GOLD_API = "https://biquote.io/api";
+
+function normalizeExternalGoldBars(payload, timeframe) {
+  const interval = intervalSeconds(timeframe);
+  const raw = Array.isArray(payload?.bars) ? payload.bars : [];
+  const byTime = new Map();
+
+  for (const bar of raw) {
+    if (!bar || bar.isOpen === true) continue;
+    const time = toUnixSeconds(bar.openTime ?? bar.time ?? bar.timestamp);
+    const open = number(bar.open);
+    const high = number(bar.high);
+    const low = number(bar.low);
+    const close = number(bar.close);
+    if (
+      time === null || interval === null ||
+      open === null || high === null || low === null || close === null ||
+      high < low || high < Math.max(open, close) ||
+      low > Math.min(open, close) ||
+      time % interval !== 0
+    ) continue;
+    byTime.set(time, {
+      time, open, high, low, close,
+      volume: number(bar.tickVolume ?? bar.volume, 0),
+      spread: 0,
+      source: "biquote"
+    });
+  }
+
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+function externalSwingLevels(candles, lookback = 90) {
+  const sample = candles.slice(-lookback);
+  const highs = [];
+  const lows = [];
+  for (let i = 2; i < sample.length - 2; i++) {
+    const c = sample[i];
+    if (
+      c.high > sample[i - 1].high && c.high > sample[i - 2].high &&
+      c.high >= sample[i + 1].high && c.high >= sample[i + 2].high
+    ) highs.push({ price: c.high, time: c.time });
+    if (
+      c.low < sample[i - 1].low && c.low < sample[i - 2].low &&
+      c.low <= sample[i + 1].low && c.low <= sample[i + 2].low
+    ) lows.push({ price: c.low, time: c.time });
+  }
+  return {
+    swingHigh: highs.at(-1) || null,
+    previousSwingHigh: highs.at(-2) || null,
+    swingLow: lows.at(-1) || null,
+    previousSwingLow: lows.at(-2) || null
+  };
+}
+
+function externalStructureAnalysis(candles) {
+  const sample = candles.slice(-120);
+  const swings = externalSwingLevels(sample, 100);
+  const latest = sample.at(-1);
+  const prior = sample.at(-2);
+  if (!latest || !prior) {
+    return {
+      marketStructure: "UNAVAILABLE", bos: "NONE", choch: "NONE",
+      liquiditySweep: "NONE", fairValueGap: null, swings
+    };
+  }
+
+  const priorTrend = sample.length >= 20
+    ? (sample.at(-10).close > sample.at(-20).close ? "BULLISH" : "BEARISH")
+    : "UNKNOWN";
+  const bosUp = swings.swingHigh && latest.close > swings.swingHigh.price;
+  const bosDown = swings.swingLow && latest.close < swings.swingLow.price;
+  const bos = bosUp ? "BULLISH_BOS" : bosDown ? "BEARISH_BOS" : "NONE";
+  const choch = bosUp && priorTrend === "BEARISH"
+    ? "BULLISH_CHOCH"
+    : bosDown && priorTrend === "BULLISH"
+      ? "BEARISH_CHOCH"
+      : "NONE";
+
+  const liquiditySweep = swings.swingHigh &&
+      latest.high > swings.swingHigh.price && latest.close < swings.swingHigh.price
+    ? "BUY_SIDE_LIQUIDITY_SWEPT"
+    : swings.swingLow &&
+      latest.low < swings.swingLow.price && latest.close > swings.swingLow.price
+      ? "SELL_SIDE_LIQUIDITY_SWEPT"
+      : "NONE";
+
+  let fairValueGap = null;
+  if (sample.length >= 3) {
+    const a = sample.at(-3);
+    const c = sample.at(-1);
+    if (c.low > a.high) {
+      fairValueGap = {
+        type: "BULLISH_FVG",
+        low: round(a.high, 3),
+        high: round(c.low, 3)
+      };
+    } else if (c.high < a.low) {
+      fairValueGap = {
+        type: "BEARISH_FVG",
+        low: round(c.high, 3),
+        high: round(a.low, 3)
+      };
+    }
+  }
+
+  return {
+    marketStructure: bosUp ? "BULLISH_BREAK" : bosDown ? "BEARISH_BREAK" :
+      swings.swingHigh && swings.swingLow
+        ? (swings.swingHigh.time > swings.swingLow.time ? "RECENT_HIGHER_STRUCTURE" : "RECENT_LOWER_STRUCTURE")
+        : "RANGE / DEVELOPING",
+    bos, choch, liquiditySweep, fairValueGap,
+    swings: {
+      swingHigh: swings.swingHigh ? round(swings.swingHigh.price, 3) : null,
+      swingLow: swings.swingLow ? round(swings.swingLow.price, 3) : null
+    }
+  };
+}
+
+async function externalWeekendReopenIntelligenceRoute(request) {
+  await requireUser(request);
+
+  const intervals = [
+    ["1m", "1m", 300],
+    ["5m", "5m", 288],
+    ["15m", "15m", 192],
+    ["30m", "30m", 192]
+  ];
+
+  let tick;
+  let frames;
+  try {
+    const responses = await Promise.all([
+      fetchJSON(`${EXTERNAL_GOLD_API}/XAUUSD?allowStale=true`, {}, 10000),
+      ...intervals.map(([, interval, limit]) =>
+        fetchJSON(
+          `${EXTERNAL_GOLD_API}/XAUUSD/ohlc?interval=${interval}&limit=${limit}`,
+          {},
+          12000
+        )
+      )
+    ]);
+    tick = responses[0];
+    frames = {};
+    intervals.forEach(([timeframe], index) => {
+      const candles = normalizeExternalGoldBars(responses[index + 1], timeframe);
+      const indicators = calculateTimeframeIndicators(
+        candles,
+        timeframe,
+        { allowStale: true }
+      );
+      const latest = candles.at(-1) || null;
+      const intervalSecondsValue = intervalSeconds(timeframe);
+      const ageSinceClose = latest
+        ? Math.max(0, unixNow() - (latest.time + intervalSecondsValue))
+        : null;
+      const fresh = ageSinceClose !== null &&
+        ageSinceClose <= intervalSecondsValue * 3;
+      frames[timeframe] = {
+        candles, indicators, fresh,
+        ageSeconds: ageSinceClose,
+        source: responses[index + 1]?.source || "biquote"
+      };
+    });
+  } catch (error) {
+    return json({
+      success: false,
+      readOnly: true,
+      executionPolicy: "NO_AUTOMATED_EXECUTION",
+      dataSource: "biquote",
+      status: "EXTERNAL_DATA_UNAVAILABLE",
+      error: "Independent gold market data could not be retrieved.",
+      details: error?.message || "Provider request failed.",
+      generatedAt: isoNow()
+    }, 502);
+  }
+
+  const generatedAt = isoNow();
+  const quoteTime = toUnixSeconds(tick?.timestamp);
+  const quoteAgeSeconds = quoteTime === null
+    ? null
+    : Math.max(0, unixNow() - quoteTime);
+  const bid = number(tick?.bid);
+  const ask = number(tick?.ask);
+  const mid = number(tick?.mid, bid !== null && ask !== null ? (bid + ask) / 2 : null);
+  const quoteFresh = tick?.stale !== true &&
+    quoteAgeSeconds !== null && quoteAgeSeconds <= 120 &&
+    bid !== null && ask !== null && ask >= bid && mid !== null;
+  const marketState = String(tick?.marketState || "unknown").toLowerCase();
+  const marketOpen = marketState === "open";
+  const marketClosed = marketState === "closed";
+
+  const m1 = frames["1m"], m5 = frames["5m"];
+  const m15 = frames["15m"], m30 = frames["30m"];
+  const coreFrames = [m30, m15, m5];
+  const coreValid = coreFrames.every(x => x.indicators.valid && x.fresh);
+  const alignedBuy = coreValid &&
+    coreFrames.every(x => x.indicators.trend === "BULLISH");
+  const alignedSell = coreValid &&
+    coreFrames.every(x => x.indicators.trend === "BEARISH");
+  const alignedDirection = alignedBuy ? "BUY" : alignedSell ? "SELL" : "WAIT";
+
+  const candidateData = Object.fromEntries(
+    Object.entries(frames).map(([tf, item]) => [tf, item])
+  );
+  const technicalCandidate = buildTechnicalCandidate(candidateData);
+  const direction = alignedDirection;
+  const m1Confirmed = m1.indicators.valid && m1.fresh &&
+    direction !== "WAIT" &&
+    m1.indicators.trend === (direction === "BUY" ? "BULLISH" : "BEARISH");
+  const latestM1 = m1.candles.at(-1) || null;
+  const priorM1 = m1.candles.at(-2) || null;
+
+  const gap = getWeekendGap(m1.candles);
+  const gapIsRecent = Boolean(gap && m1.candles.length - gap.index <= 180);
+  const openingCandles = gapIsRecent ? m1.candles.slice(gap.index) : [];
+  const openingBars = openingCandles.length;
+  const openingRangeReady = openingBars >= 15;
+  const openingRange = openingRangeReady ? {
+    high: round(Math.max(...openingCandles.slice(0, 15).map(c => c.high)), 3),
+    low: round(Math.min(...openingCandles.slice(0, 15).map(c => c.low)), 3),
+    bars: 15,
+    completedAt: new Date(openingCandles[14].time * 1000).toISOString()
+  } : null;
+
+  let breakout = "NOT_READY";
+  if (openingRangeReady && latestM1 && priorM1) {
+    breakout = latestM1.close > openingRange.high && priorM1.close > openingRange.high
+      ? "UP"
+      : latestM1.close < openingRange.low && priorM1.close < openingRange.low
+        ? "DOWN"
+        : "NO_CONFIRMED_BREAKOUT";
+  }
+
+  const m1Atr = m1.indicators.valid ? number(m1.indicators.atr14) : null;
+  const m15Atr = m15.indicators.valid ? number(m15.indicators.atr14) : null;
+  const m5Indicators = m5.indicators;
+  const lateEntry = direction !== "WAIT" && m5Indicators.valid &&
+    m15Atr !== null && m15Atr > 0 &&
+    Math.abs(m5Indicators.price - m5Indicators.ema20) > m15Atr * 1.5;
+  const spread = number(tick?.spread, bid !== null && ask !== null ? ask - bid : null);
+  const spreadToAtr = spread !== null && m1Atr !== null && m1Atr > 0
+    ? spread / m1Atr
+    : null;
+  const spreadAcceptable = spreadToAtr !== null && spreadToAtr <= 0.35;
+  const quoteReady = quoteFresh && marketOpen && spreadAcceptable;
+
+  const reopenWindow = gapIsRecent && openingBars <= 180;
+  const expectedBreakout = direction === "BUY" ? "UP" :
+    direction === "SELL" ? "DOWN" : "NONE";
+  const openingBreakoutConfirmed = openingRangeReady &&
+    breakout === expectedBreakout && direction !== "WAIT";
+  const regularStructureConfirmed = m5.indicators.valid &&
+    (direction === "BUY"
+      ? m5.indicators.structure.direction === "BULLISH" || m5.indicators.structure.bullishEngulfing
+      : direction === "SELL"
+        ? m5.indicators.structure.direction === "BEARISH" || m5.indicators.structure.bearishEngulfing
+        : false);
+
+  const candidateApproved = technicalCandidate.signal === direction &&
+    direction !== "WAIT";
+  const qualified = quoteReady && coreValid && m1Confirmed &&
+    candidateApproved && !lateEntry &&
+    (reopenWindow
+      ? openingRangeReady && openingBreakoutConfirmed
+      : regularStructureConfirmed);
+
+  const entry = qualified ? (direction === "BUY" ? ask : bid) : null;
+  const stopDistance = qualified && m15Atr !== null ? m15Atr * 1.2 : null;
+  const stopLoss = entry !== null && stopDistance !== null
+    ? (direction === "BUY" ? entry - stopDistance : entry + stopDistance)
+    : null;
+  const targets = entry !== null && stopLoss !== null
+    ? [1, 1.5, 2].map(r => round(
+        direction === "BUY"
+          ? entry + stopDistance * r
+          : entry - stopDistance * r,
+        3
+      ))
+    : [null, null, null];
+
+  const structure = externalStructureAnalysis(m5.candles);
+  const blockers = [];
+  if (!quoteFresh) blockers.push("External XAUUSD quote is stale or incomplete; no entry can be qualified.");
+  if (marketClosed) blockers.push("The external provider reports that the gold market is closed. Showing reference analysis only.");
+  else if (!marketOpen) blockers.push("External provider has not confirmed that the market is open.");
+  if (!coreValid) blockers.push("Fresh, valid M30, M15 and M5 candles are required.");
+  if (!m1.indicators.valid || !m1.fresh) blockers.push("Fresh, valid M1 candles are required for entry timing.");
+  if (direction === "WAIT") blockers.push("M30, M15 and M5 are not aligned in one direction.");
+  if (technicalCandidate.signal !== direction) blockers.push(technicalCandidate.reason || "The technical candidate did not pass RSI and M5 structure filters.");
+  if (!m1Confirmed) blockers.push("M1 has not confirmed the aligned higher-timeframe direction.");
+  if (!spreadAcceptable) blockers.push("External spread is missing or excessive relative to M1 ATR.");
+  if (lateEntry) blockers.push("Price is extended from M5 EMA20; do not chase the move.");
+  if (reopenWindow && !openingRangeReady) blockers.push("The first 15 completed M1 candles after the reopening gap are still building.");
+  if (reopenWindow && openingRangeReady && !openingBreakoutConfirmed) blockers.push("Two consecutive completed M1 closes have not confirmed a break beyond the opening range.");
+  if (!reopenWindow && !regularStructureConfirmed) blockers.push("M5 candle structure does not confirm the regular-session direction.");
+
+  const priorM30 = gapIsRecent
+    ? m30.candles.filter(c => c.time < m1.candles[gap.index].time).slice(-48)
+    : m30.candles.slice(-48);
+  const priorSessionRange = priorM30.length ? {
+    high: round(Math.max(...priorM30.map(c => c.high)), 3),
+    low: round(Math.min(...priorM30.map(c => c.low)), 3),
+    label: gapIsRecent ? "Pre-reopen external M30 range" : "Recent external M30 reference range"
+  } : null;
+
+  const timeframeEvidence = {};
+  for (const tf of ["30m", "15m", "5m", "1m"]) {
+    const item = frames[tf];
+    timeframeEvidence[tf] = {
+      trend: item.indicators.valid ? item.indicators.trend : "UNAVAILABLE",
+      fresh: item.fresh,
+      ageSeconds: item.ageSeconds,
+      candleCount: item.candles.length,
+      latestCandleAt: item.candles.length
+        ? new Date(item.candles.at(-1).time * 1000).toISOString()
+        : null,
+      ema20: item.indicators.valid ? round(item.indicators.ema20, 3) : null,
+      ema50: item.indicators.valid ? round(item.indicators.ema50, 3) : null,
+      rsi14: item.indicators.valid ? round(item.indicators.rsi14, 2) : null,
+      atr14: item.indicators.valid ? round(item.indicators.atr14, 3) : null,
+      support: item.indicators.valid ? round(item.indicators.support, 3) : null,
+      resistance: item.indicators.valid ? round(item.indicators.resistance, 3) : null,
+      candleStructure: item.indicators.valid ? item.indicators.structure : null
+    };
+  }
+
+  const score = Math.min(100,
+    (coreValid ? 25 : 0) +
+    (direction !== "WAIT" ? 15 : 0) +
+    (candidateApproved ? 10 : 0) +
+    (m1Confirmed ? 10 : 0) +
+    (quoteFresh ? 10 : 0) +
+    (spreadAcceptable ? 5 : 0) +
+    (structure.bos !== "NONE" || structure.choch !== "NONE" ? 10 : 0) +
+    (structure.liquiditySweep !== "NONE" ? 5 : 0) +
+    (reopenWindow && openingRangeReady && openingBreakoutConfirmed ? 10 : 0)
+  );
+
+  return json({
+    success: true,
+    readOnly: true,
+    executionPolicy: "NO_AUTOMATED_EXECUTION",
+    symbol: "XAUUSD",
+    symbolType: "EXTERNAL_SPOT_REFERENCE",
+    generatedAt,
+    status: qualified ? "QUALIFIED_SETUP" :
+      marketClosed ? "MARKET_CLOSED_REFERENCE_ONLY" :
+      marketOpen ? "WAIT_FOR_CONFIRMATION" : "SESSION_UNCONFIRMED",
+    sessionStatus: marketOpen ? (reopenWindow ? "WEEKEND_REOPEN_WINDOW" : "REGULAR_SESSION") :
+      marketClosed ? "MARKET_CLOSED" : "SESSION_UNKNOWN",
+    brokerSessionOpen: marketOpen,
+    nextOpenAt: null,
+    dataSource: {
+      provider: "biquote",
+      quoteSource: tick?.source || "External MT5-derived indicative feed",
+      quoteTimestamp: tick?.timestamp || null,
+      quoteAgeSeconds,
+      quoteFresh,
+      marketState,
+      indicative: true,
+      brokerEquivalent: false,
+      note: "External XAUUSD reference data, not the user's Exness XAUUSDm quote. Prices, spread and session boundaries can differ."
+    },
+    connection: {
+      connected: true,
+      quoteFresh,
+      bid, ask, mid,
+      spread,
+      spreadToM1Atr: spreadToAtr,
+      quoteAgeSeconds
+    },
+    weekendReopen: {
+      detected: gapIsRecent,
+      gap: gapIsRecent ? gap : null,
+      openingBars,
+      openingRange,
+      breakout,
+      priorSessionRange
+    },
+    marketDirection: direction,
+    directionLabel: direction === "BUY" ? "BULLISH" :
+      direction === "SELL" ? "BEARISH" : "MIXED / UNCONFIRMED",
+    timeframeEvidence,
+    technicalStructure: structure,
+    openingMovement: gapIsRecent
+      ? (gap.gapPrice > 0 ? "GAP_UP" : gap.gapPrice < 0 ? "GAP_DOWN" : "FLAT")
+      : "NOT_DETECTED",
+    openingGapPrice: gapIsRecent ? round(gap.gapPrice, 3) : null,
+    openingRange,
+    priorSessionRange,
+    breakout,
+    entryStatus: qualified ? "QUALIFIED_SETUP" :
+      marketClosed ? "MARKET_CLOSED_REFERENCE_ONLY" :
+      reopenWindow && !openingRangeReady ? "BUILDING_OPENING_RANGE" :
+      "WAIT_FOR_CONFIRMATION",
+    qualified,
+    entryReference: entry === null ? null : round(entry, 3),
+    stopLoss: stopLoss === null ? null : round(stopLoss, 3),
+    takeProfit1: targets[0],
+    takeProfit2: targets[1],
+    takeProfit3: targets[2],
+    riskReward: qualified ? 2 : null,
+    evidenceScore: score,
+    blockers,
+    nextStep: qualified
+      ? "External-feed confluence passed. This is a read-only reference setup, not an Exness execution price or an order."
+      : blockers.join(" "),
+    note: "Read-only external market analysis. Uses completed XAUUSD M1/M5/M15/M30 candles, EMA20/50, RSI14, ATR14, candle structure, swing levels, BOS/CHoCH, liquidity sweeps, FVG, opening-gap/range checks and quote freshness. External feed is indicative and is not guaranteed to match Exness XAUUSDm. Evidence score is not win probability. No trade command is created."
+  });
+}
+
 async function weekendReopenIntelligenceRoute(request, env) {
   const user = await requireUser(request);
   const db = requireDatabase(env);
@@ -5142,6 +5561,10 @@ async function handleRequest(request, env) {
 
     if (method === "GET" && path === "/api/intelligence/weekend-reopen") {
       return weekendReopenIntelligenceRoute(request, env);
+    }
+
+    if (method === "GET" && path === "/api/intelligence/weekend-reopen/external") {
+      return externalWeekendReopenIntelligenceRoute(request);
     }
 
     if (method === "GET" && path === "/api/intelligence/scan") {
