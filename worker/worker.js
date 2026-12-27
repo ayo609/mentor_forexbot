@@ -5117,9 +5117,9 @@ async function externalWeekendReopenIntelligenceRoute(request) {
   const spreadAcceptable = spreadToAtr !== null && spreadToAtr <= 0.35;
   const sourceCrossCheckPassed = secondaryQuote?.fresh === true &&
     secondaryQuote?.agrees === true;
-  const sourceCrossCheckRequired = secondaryQuote?.fresh === true;
+  const sourceCrossCheckRequired = true;
   const quoteReady = quoteFresh && marketOpen && spreadAcceptable &&
-    (!sourceCrossCheckRequired || sourceCrossCheckPassed);
+    sourceCrossCheckPassed;
 
   const reopenWindow = gapIsRecent && openingBars <= 180;
   const expectedBreakout = direction === "BUY" ? "UP" :
