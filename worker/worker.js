@@ -4852,65 +4852,111 @@ function externalSwingLevels(candles, lookback = 90) {
 }
 
 function externalStructureAnalysis(candles) {
-  const sample = candles.slice(-120);
-  const swings = externalSwingLevels(sample, 100);
+  const sample = candles.slice(-180);
+  const swings = externalSwingLevels(sample, 150);
   const latest = sample.at(-1);
   const prior = sample.at(-2);
   if (!latest || !prior) {
     return {
-      marketStructure: "UNAVAILABLE", bos: "NONE", choch: "NONE",
-      liquiditySweep: "NONE", fairValueGap: null, swings
+      marketStructure: "UNAVAILABLE", trendSequence: "UNAVAILABLE",
+      bos: "NONE", choch: "NONE", liquiditySweep: "NONE",
+      fairValueGap: null, orderBlock: null, dealingRange: null,
+      premiumDiscount: "UNAVAILABLE", swings: {}
     };
   }
+
+  const highNow = swings.swingHigh?.price ?? null;
+  const highPrev = swings.previousSwingHigh?.price ?? null;
+  const lowNow = swings.swingLow?.price ?? null;
+  const lowPrev = swings.previousSwingLow?.price ?? null;
+  const higherHigh = highNow !== null && highPrev !== null && highNow > highPrev;
+  const lowerHigh = highNow !== null && highPrev !== null && highNow < highPrev;
+  const higherLow = lowNow !== null && lowPrev !== null && lowNow > lowPrev;
+  const lowerLow = lowNow !== null && lowPrev !== null && lowNow < lowPrev;
+  const trendSequence = higherHigh && higherLow ? "HH_HL_BULLISH" :
+    lowerHigh && lowerLow ? "LH_LL_BEARISH" :
+    higherHigh && lowerLow ? "EXPANDING_RANGE" :
+    lowerHigh && higherLow ? "CONTRACTING_RANGE" : "MIXED_STRUCTURE";
 
   const priorTrend = sample.length >= 20
     ? (sample.at(-10).close > sample.at(-20).close ? "BULLISH" : "BEARISH")
     : "UNKNOWN";
-  const bosUp = swings.swingHigh && latest.close > swings.swingHigh.price;
-  const bosDown = swings.swingLow && latest.close < swings.swingLow.price;
+  const bosUp = highNow !== null && latest.close > highNow;
+  const bosDown = lowNow !== null && latest.close < lowNow;
   const bos = bosUp ? "BULLISH_BOS" : bosDown ? "BEARISH_BOS" : "NONE";
-  const choch = bosUp && priorTrend === "BEARISH"
-    ? "BULLISH_CHOCH"
-    : bosDown && priorTrend === "BULLISH"
-      ? "BEARISH_CHOCH"
-      : "NONE";
-
-  const liquiditySweep = swings.swingHigh &&
-      latest.high > swings.swingHigh.price && latest.close < swings.swingHigh.price
+  const choch = bosUp && priorTrend === "BEARISH" ? "BULLISH_CHOCH" :
+    bosDown && priorTrend === "BULLISH" ? "BEARISH_CHOCH" : "NONE";
+  const liquiditySweep = highNow !== null &&
+      latest.high > highNow && latest.close < highNow
     ? "BUY_SIDE_LIQUIDITY_SWEPT"
-    : swings.swingLow &&
-      latest.low < swings.swingLow.price && latest.close > swings.swingLow.price
-      ? "SELL_SIDE_LIQUIDITY_SWEPT"
-      : "NONE";
+    : lowNow !== null && latest.low < lowNow && latest.close > lowNow
+      ? "SELL_SIDE_LIQUIDITY_SWEPT" : "NONE";
 
   let fairValueGap = null;
   if (sample.length >= 3) {
-    const a = sample.at(-3);
-    const c = sample.at(-1);
-    if (c.low > a.high) {
+    for (let i = sample.length - 1; i >= Math.max(2, sample.length - 35); i--) {
+      const a = sample[i - 2], impulse = sample[i - 1], c = sample[i];
+      let zone = null;
+      if (c.low > a.high && impulse.close > impulse.open) {
+        zone = { type: "BULLISH_FVG", low: a.high, high: c.low, formedAt: c.time };
+      } else if (c.high < a.low && impulse.close < impulse.open) {
+        zone = { type: "BEARISH_FVG", low: c.high, high: a.low, formedAt: c.time };
+      }
+      if (!zone) continue;
+      const later = sample.slice(i + 1);
+      const touched = later.some(bar => bar.low <= zone.high && bar.high >= zone.low);
+      const fullyMitigated = zone.type === "BULLISH_FVG"
+        ? later.some(bar => bar.low <= zone.low)
+        : later.some(bar => bar.high >= zone.high);
       fairValueGap = {
-        type: "BULLISH_FVG",
-        low: round(a.high, 3),
-        high: round(c.low, 3)
+        ...zone,
+        low: round(zone.low, 3), high: round(zone.high, 3),
+        status: fullyMitigated ? "MITIGATED" : touched ? "PARTIALLY_MITIGATED" : "UNMITIGATED"
       };
-    } else if (c.high < a.low) {
-      fairValueGap = {
-        type: "BEARISH_FVG",
-        low: round(c.high, 3),
-        high: round(a.low, 3)
-      };
+      break;
     }
   }
 
+  let orderBlock = null;
+  if (bosUp || bosDown) {
+    const direction = bosUp ? "BULLISH" : "BEARISH";
+    for (let i = sample.length - 2; i >= Math.max(0, sample.length - 12); i--) {
+      const candle = sample[i];
+      const opposite = direction === "BULLISH" ? candle.close < candle.open : candle.close > candle.open;
+      if (!opposite) continue;
+      orderBlock = {
+        direction,
+        low: round(candle.low, 3),
+        high: round(candle.high, 3),
+        formedAt: new Date(candle.time * 1000).toISOString(),
+        status: sample.slice(i + 1).some(bar => bar.low <= candle.high && bar.high >= candle.low)
+          ? "RETESTED" : "UNTESTED"
+      };
+      break;
+    }
+  }
+
+  const dealingHigh = highNow;
+  const dealingLow = lowNow;
+  const dealingMid = dealingHigh !== null && dealingLow !== null
+    ? (dealingHigh + dealingLow) / 2 : null;
+  const premiumDiscount = dealingMid === null ? "UNAVAILABLE" :
+    latest.close > dealingMid ? "PREMIUM" :
+    latest.close < dealingMid ? "DISCOUNT" : "EQUILIBRIUM";
+
   return {
-    marketStructure: bosUp ? "BULLISH_BREAK" : bosDown ? "BEARISH_BREAK" :
-      swings.swingHigh && swings.swingLow
-        ? (swings.swingHigh.time > swings.swingLow.time ? "RECENT_HIGHER_STRUCTURE" : "RECENT_LOWER_STRUCTURE")
-        : "RANGE / DEVELOPING",
-    bos, choch, liquiditySweep, fairValueGap,
+    marketStructure: bosUp ? "BULLISH_BREAK" : bosDown ? "BEARISH_BREAK" : trendSequence,
+    trendSequence, bos, choch, liquiditySweep, fairValueGap, orderBlock,
+    dealingRange: dealingMid === null ? null : {
+      high: round(dealingHigh, 3), low: round(dealingLow, 3),
+      equilibrium: round(dealingMid, 3)
+    },
+    premiumDiscount,
     swings: {
-      swingHigh: swings.swingHigh ? round(swings.swingHigh.price, 3) : null,
-      swingLow: swings.swingLow ? round(swings.swingLow.price, 3) : null
+      swingHigh: highNow === null ? null : round(highNow, 3),
+      previousSwingHigh: highPrev === null ? null : round(highPrev, 3),
+      swingLow: lowNow === null ? null : round(lowNow, 3),
+      previousSwingLow: lowPrev === null ? null : round(lowPrev, 3)
     }
   };
 }
@@ -4984,6 +5030,34 @@ async function externalWeekendReopenIntelligenceRoute(request) {
   const quoteFresh = tick?.stale !== true &&
     quoteAgeSeconds !== null && quoteAgeSeconds <= 120 &&
     bid !== null && ask !== null && ask >= bid && mid !== null;
+
+  // Secondary indicative spot-price cross-check. It is deliberately not
+  // treated as a broker quote and cannot independently qualify an entry.
+  let secondaryQuote = null;
+  try {
+    const secondary = await fetchJSON("https://api.gold-api.com/price/XAU", {}, 7000);
+    const secondaryPrice = number(secondary?.price);
+    const secondaryTime = toUnixSeconds(secondary?.updatedAt);
+    const secondaryAge = secondaryTime === null ? null : Math.max(0, unixNow() - secondaryTime);
+    if (secondaryPrice !== null && secondaryPrice > 0 && secondaryAge !== null) {
+      const divergencePercent = mid !== null
+        ? Math.abs(secondaryPrice - mid) / mid * 100 : null;
+      secondaryQuote = {
+        provider: "Gold-API.com",
+        price: round(secondaryPrice, 3),
+        timestamp: secondary.updatedAt || null,
+        ageSeconds: secondaryAge,
+        fresh: secondaryAge <= 180,
+        divergencePercent: divergencePercent === null ? null : round(divergencePercent, 4),
+        agrees: divergencePercent !== null && divergencePercent <= 0.25
+      };
+    }
+  } catch (error) {
+    secondaryQuote = {
+      provider: "Gold-API.com", available: false,
+      error: String(error?.message || "Secondary quote unavailable.")
+    };
+  }
   const marketState = String(tick?.marketState || "unknown").toLowerCase();
   const marketOpen = marketState === "open";
   const marketClosed = marketState === "closed";
@@ -5041,7 +5115,11 @@ async function externalWeekendReopenIntelligenceRoute(request) {
     ? spread / m1Atr
     : null;
   const spreadAcceptable = spreadToAtr !== null && spreadToAtr <= 0.35;
-  const quoteReady = quoteFresh && marketOpen && spreadAcceptable;
+  const sourceCrossCheckPassed = secondaryQuote?.fresh === true &&
+    secondaryQuote?.agrees === true;
+  const sourceCrossCheckRequired = secondaryQuote?.fresh === true;
+  const quoteReady = quoteFresh && marketOpen && spreadAcceptable &&
+    (!sourceCrossCheckRequired || sourceCrossCheckPassed);
 
   const reopenWindow = gapIsRecent && openingBars <= 180;
   const expectedBreakout = direction === "BUY" ? "UP" :
@@ -5080,6 +5158,8 @@ async function externalWeekendReopenIntelligenceRoute(request) {
   const structure = externalStructureAnalysis(m5.candles);
   const blockers = [];
   if (!quoteFresh) blockers.push("External XAUUSD quote is stale or incomplete; no entry can be qualified.");
+  if (!secondaryQuote?.fresh) blockers.push("Secondary spot-price cross-check is unavailable or stale; source agreement cannot be verified.");
+  else if (!sourceCrossCheckPassed) blockers.push("Primary and secondary indicative gold prices diverge by more than 0.25%; wait for source agreement.");
   if (marketClosed) blockers.push("The external provider reports that the gold market is closed. Showing reference analysis only.");
   else if (!marketOpen) blockers.push("External provider has not confirmed that the market is open.");
   if (!coreValid) blockers.push("Fresh, valid M30, M15 and M5 candles are required.");
@@ -5158,7 +5238,10 @@ async function externalWeekendReopenIntelligenceRoute(request) {
       marketState,
       indicative: true,
       brokerEquivalent: false,
-      note: "External XAUUSD reference data, not the user's Exness XAUUSDm quote. Prices, spread and session boundaries can differ."
+      secondaryCrossCheck: secondaryQuote,
+      crossCheckRequired: true,
+      crossCheckPassed: sourceCrossCheckPassed,
+      note: "External XAUUSD reference data, not the user's Exness XAUUSDm quote. Prices, spread and session boundaries can differ. Secondary spot cross-check is indicative and not an execution feed."
     },
     connection: {
       connected: true,
@@ -5170,6 +5253,10 @@ async function externalWeekendReopenIntelligenceRoute(request) {
     },
     weekendReopen: {
       detected: gapIsRecent,
+      detectionConfidence: gapIsRecent ? "OBSERVED_IN_RETURNED_M1_HISTORY" : "NOT_PROVEN",
+      historyBars: m1.candles.length,
+      historyStart: m1.candles.length ? new Date(m1.candles[0].time * 1000).toISOString() : null,
+      historyEnd: m1.candles.length ? new Date(m1.candles.at(-1).time * 1000).toISOString() : null,
       gap: gapIsRecent ? gap : null,
       openingBars,
       openingRange,
@@ -5181,6 +5268,13 @@ async function externalWeekendReopenIntelligenceRoute(request) {
       direction === "SELL" ? "BEARISH" : "MIXED / UNCONFIRMED",
     timeframeEvidence,
     technicalStructure: structure,
+    structureDiagnostics: {
+      method: "Confirmed 5-bar swing pivots; last two swing highs/lows; close-based BOS; heuristic CHoCH; FVG touch/mitigation; candidate last-opposite-candle order block; swing-range premium/discount.",
+      trendSequence: structure.trendSequence,
+      orderBlock: structure.orderBlock,
+      dealingRange: structure.dealingRange,
+      premiumDiscount: structure.premiumDiscount
+    },
     openingMovement: gapIsRecent
       ? (gap.gapPrice > 0 ? "GAP_UP" : gap.gapPrice < 0 ? "GAP_DOWN" : "FLAT")
       : "NOT_DETECTED",
@@ -5204,7 +5298,7 @@ async function externalWeekendReopenIntelligenceRoute(request) {
     nextStep: qualified
       ? "External-feed confluence passed. This is a read-only reference setup, not an Exness execution price or an order."
       : blockers.join(" "),
-    note: "Read-only external market analysis. Uses completed XAUUSD M1/M5/M15/M30 candles, EMA20/50, RSI14, ATR14, candle structure, swing levels, BOS/CHoCH, liquidity sweeps, FVG, opening-gap/range checks and quote freshness. External feed is indicative and is not guaranteed to match Exness XAUUSDm. Evidence score is not win probability. No trade command is created."
+    note: "Read-only external market analysis. Uses completed XAUUSD M1/M5/M15/M30 candles, EMA20/50, RSI14, ATR14, confirmed swing pivots, HH/HL/LH/LL sequence, BOS/CHoCH heuristics, liquidity sweeps, FVG mitigation, candidate order blocks, premium/discount, opening-gap/range checks, quote freshness and a secondary indicative spot cross-check. These are rule-based heuristics, not institutional order-flow data or a validated profitable strategy. External feeds are not Exness XAUUSDm. Evidence score is not win probability. No trade command is created."
   });
 }
 
