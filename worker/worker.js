@@ -5141,6 +5141,14 @@ async function externalWeekendReopenIntelligenceRoute(request) {
       ? openingRangeReady && openingBreakoutConfirmed
       : regularStructureConfirmed);
 
+  const setupStage = qualified ? "CONFIRMED_ENTRY" :
+    (marketClosed || !quoteFresh) ? "DATA_INVALIDATED" :
+    direction !== "WAIT" && coreValid && candidateApproved && m1Confirmed
+      ? "DEVELOPING_SETUP"
+      : direction !== "WAIT" && coreValid
+        ? "POTENTIAL_EARLY_SETUP"
+        : "WAIT_FOR_ALIGNMENT";
+
   const entry = qualified ? (direction === "BUY" ? ask : bid) : null;
   const stopDistance = qualified && m15Atr !== null ? m15Atr * 1.2 : null;
   const stopLoss = entry !== null && stopDistance !== null
@@ -5286,6 +5294,7 @@ async function externalWeekendReopenIntelligenceRoute(request) {
       marketClosed ? "MARKET_CLOSED_REFERENCE_ONLY" :
       reopenWindow && !openingRangeReady ? "BUILDING_OPENING_RANGE" :
       "WAIT_FOR_CONFIRMATION",
+    setupStage,
     qualified,
     entryReference: entry === null ? null : round(entry, 3),
     stopLoss: stopLoss === null ? null : round(stopLoss, 3),
