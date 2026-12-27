@@ -2760,8 +2760,8 @@ async function runWeekendReopenIntelligence(){
     set("reopenDirection",result.directionLabel||"UNCONFIRMED");
     set("reopenExternalPrice",result.connection?.mid!=null?Number(result.connection.mid).toFixed(3):"NO LIVE QUOTE");
     set("reopenDataProvider",(result.dataSource?.provider||"External provider")+" · "+(result.dataSource?.indicative?"INDICATIVE":"UNVERIFIED"));
-    const cross=result.dataSource?.secondaryCrossCheck||{};
-    const crossLabel=cross.fresh?(cross.agrees?"2-SOURCE AGREEMENT":"SOURCE DIVERGENCE"):"SECOND SOURCE UNAVAILABLE";
+    const crossStatus=result.dataSource?.secondaryCrossCheck||{};
+    const crossLabel=crossStatus.fresh?(crossStatus.agrees?"2-SOURCE AGREEMENT":"SOURCE DIVERGENCE"):"SECOND SOURCE UNAVAILABLE";
     set("reopenDataFreshness",(result.dataSource?.quoteFresh?"PRIMARY FRESH":"PRIMARY STALE")+" · "+String(result.dataSource?.marketState||"unknown").toUpperCase()+" · "+crossLabel);
     set("reopenQuoteTime",result.dataSource?.quoteTimestamp?new Date(result.dataSource.quoteTimestamp).toLocaleString():"Timestamp unavailable");
     set("reopenCrossCheck",cross.fresh?(cross.agrees?"AGREES · "+cross.price+" · "+cross.divergencePercent+"% difference":"DIVERGENCE · "+cross.price+" · "+cross.divergencePercent+"% difference"):(cross.error||"Unavailable / stale"));
